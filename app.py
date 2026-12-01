@@ -16,7 +16,12 @@ from typing import Dict
 from flask import Flask, render_template, request, jsonify, send_file, Response
 from PIL import Image
 
-from extractor import PSDExtractor
+from extractor import (
+    PSDExtractor,
+    generate_combined_web_mobile_html,
+    export_combined_html_to_zip,
+    export_combined_html_to_directory,
+)
 
 # Configuração da aplicação Flask
 app = Flask(__name__)
@@ -286,51 +291,90 @@ def export_folder():
 # ROTAS PARA GERAÇÃO E EXPORTAÇÃO HTML (WEB & MOBILE)
 # ========================================================
 
+def _parse_query_indices(param_name: str):
+    """Lê lista de índices inteiros de um query param (?param=0,2,3)."""
+    if param_name not in request.args:
+        return None
+    raw = request.args.get(param_name, "")
+    return [int(x) for x in raw.split(",") if x.strip().isdigit()]
+
+
+def _extract_combined_request(data: Dict, fallback_web_sid: str = None):
+    """Extrai extratores e opções combinadas de Web + Mobile a partir do payload JSON."""
+    web_sid = data.get("web_session_id") or data.get("session_id") or fallback_web_sid
+    mobile_sid = data.get("mobile_session_id")
+
+    web_session = SESSIONS.get(web_sid) if web_sid else None
+    mobile_session = SESSIONS.get(mobile_sid) if mobile_sid else None
+
+    web_extractor = web_session["extractor"] if web_session else None
+    mobile_extractor = mobile_session["extractor"] if mobile_session else None
+
+    web_indices = data.get("web_selected_indices")
+    if web_indices is None and "selected_indices" in data:
+        web_indices = data.get("selected_indices")
+
+    mobile_indices = data.get("mobile_selected_indices")
+
+    primary_session = web_session or mobile_session
+    default_base_name = os.path.splitext(primary_session["filename"])[0] if primary_session else "banner"
+
+    return {
+        "web_extractor": web_extractor,
+        "web_selected_indices": web_indices,
+        "mobile_extractor": mobile_extractor,
+        "mobile_selected_indices": mobile_indices,
+        "component_slug": (data.get("component_slug") or "").strip() or None,
+        "image_prefix": (data.get("image_prefix") or "").strip() or None,
+        "images_base_url": (data.get("images_base_url") or "").strip(),
+        "fit_to_selection": bool(data.get("fit_to_selection", False)),
+        "title": (data.get("title") or "").strip() or None,
+        "base_name": default_base_name,
+    }
+
+
+@app.route('/api/html/preview', methods=['GET', 'POST'])
 @app.route('/api/html/preview/<session_id>', methods=['GET', 'POST'])
-def get_html_preview(session_id):
+def get_html_preview(session_id=None):
     """
-    Retorna o HTML renderizável do banner montado com as peças separadas,
-    com suporte a Web e Mobile em tempo real.
+    Retorna o HTML combinado Web & Mobile (com imagens embutidas em Base64)
+    para pré-visualização ao vivo no iframe ou em nova aba.
     """
-    session = SESSIONS.get(session_id)
-    if not session:
-        return "Sessão não encontrada", 404
-
-    extractor: PSDExtractor = session["extractor"]
-
     if request.method == 'POST':
         data = request.json or {}
-        selected_indices = data.get("selected_indices")
-        fit_to_selection = bool(data.get("fit_to_selection", False))
-        mobile_mode = data.get("mobile_mode", "proportional")
-        layer_configs = data.get("layer_configs", {})
+        params = _extract_combined_request(data, fallback_web_sid=session_id)
     else:
-        # GET via query parameters
-        selected_str = request.args.get("selected", "")
-        if selected_str:
-            try:
-                selected_indices = [int(x) for x in selected_str.split(",") if x.strip().isdigit()]
-            except ValueError:
-                selected_indices = None
-        else:
-            selected_indices = None
-        fit_to_selection = request.args.get("fit", "false").lower() == "true"
-        mobile_mode = request.args.get("mobile_mode", "proportional")
-        layer_configs = {}
+        web_sid = request.args.get("web_sid") or session_id
+        mobile_sid = request.args.get("mobile_sid")
+        web_session = SESSIONS.get(web_sid) if web_sid else None
+        mobile_session = SESSIONS.get(mobile_sid) if mobile_sid else None
+        params = {
+            "web_extractor": web_session["extractor"] if web_session else None,
+            "web_selected_indices": _parse_query_indices("web_selected") if "web_selected" in request.args else _parse_query_indices("selected"),
+            "mobile_extractor": mobile_session["extractor"] if mobile_session else None,
+            "mobile_selected_indices": _parse_query_indices("mobile_selected"),
+            "component_slug": (request.args.get("slug") or "").strip() or None,
+            "image_prefix": (request.args.get("prefix") or "").strip() or None,
+            "images_base_url": "",
+            "fit_to_selection": request.args.get("fit", "false").lower() == "true",
+            "title": (request.args.get("title") or "").strip() or None,
+            "base_name": "banner",
+        }
 
-    # Se nenhum índice foi informado, usa todas as camadas visíveis com pixels conforme o PSD
-    if selected_indices is None:
-        layers = extractor.get_layers_info()
-        selected_indices = [l["index"] for l in layers if l["has_pixels"] and not l["is_group"] and l.get("visible", True)]
+    if params["web_extractor"] is None and params["mobile_extractor"] is None:
+        return "Sessão não encontrada", 404
 
     try:
-        html_code, _, _ = extractor.generate_renderable_html(
-            selected_indices=selected_indices,
+        html_code, _ = generate_combined_web_mobile_html(
+            web_extractor=params["web_extractor"],
+            web_selected_indices=params["web_selected_indices"],
+            mobile_extractor=params["mobile_extractor"],
+            mobile_selected_indices=params["mobile_selected_indices"],
             embed_base64=True,
-            fit_to_selection=fit_to_selection,
-            responsive=True,
-            mobile_mode=mobile_mode,
-            layer_configs=layer_configs
+            component_slug=params["component_slug"],
+            image_prefix=params["image_prefix"],
+            fit_to_selection=params["fit_to_selection"],
+            title=params["title"]
         )
         return Response(html_code, mimetype="text/html")
     except Exception as e:
@@ -338,69 +382,64 @@ def get_html_preview(session_id):
         return str(e), 500
 
 
+@app.route('/api/html/code', methods=['POST'])
 @app.route('/api/html/code/<session_id>', methods=['POST'])
-def get_html_code(session_id):
-    """Retorna o código HTML e CSS da composição para cópia e integração."""
-    session = SESSIONS.get(session_id)
-    if not session:
+def get_html_code(session_id=None):
+    """Retorna o código HTML completo combinando PSD Web e PSD Mobile para cópia e integração."""
+    data = request.json or {}
+    params = _extract_combined_request(data, fallback_web_sid=session_id)
+    if params["web_extractor"] is None and params["mobile_extractor"] is None:
         return jsonify({"error": "Sessão não encontrada"}), 404
 
-    data = request.json or {}
-    selected_indices = data.get("selected_indices", [])
-    fit_to_selection = bool(data.get("fit_to_selection", False))
-    mobile_mode = data.get("mobile_mode", "proportional")
-    layer_configs = data.get("layer_configs", {})
-
     try:
-        extractor: PSDExtractor = session["extractor"]
-        html_code, css_code, _ = extractor.generate_renderable_html(
-            selected_indices=selected_indices,
+        html_code, _ = generate_combined_web_mobile_html(
+            web_extractor=params["web_extractor"],
+            web_selected_indices=params["web_selected_indices"],
+            mobile_extractor=params["mobile_extractor"],
+            mobile_selected_indices=params["mobile_selected_indices"],
             embed_base64=False,
-            images_dir_rel="images",
-            fit_to_selection=fit_to_selection,
-            responsive=True,
-            mobile_mode=mobile_mode,
-            layer_configs=layer_configs
+            images_base_url=params["images_base_url"] or "images",
+            component_slug=params["component_slug"],
+            image_prefix=params["image_prefix"],
+            fit_to_selection=params["fit_to_selection"],
+            title=params["title"]
         )
         return jsonify({
             "html": html_code,
-            "css": css_code
+            "css": ""
         })
     except Exception as e:
-        logger.error(f"Erro ao extrair código HTML/CSS: {e}", exc_info=True)
+        logger.error(f"Erro ao extrair código HTML: {e}", exc_info=True)
         return jsonify({"error": str(e)}), 500
 
 
 @app.route('/api/html/export/zip', methods=['POST'])
 def export_html_zip():
-    """Gera um pacote .ZIP contendo index.html, banner_web.html, banner_mobile.html, style.css e pasta images/."""
+    """Gera pacote .ZIP contendo index.html (Web & Mobile combinados) e pasta images/ com todas as peças selecionadas."""
     data = request.json or {}
-    session_id = data.get("session_id")
-    session = SESSIONS.get(session_id)
-    if not session:
+    params = _extract_combined_request(data)
+    if params["web_extractor"] is None and params["mobile_extractor"] is None:
         return jsonify({"error": "Sessão não encontrada"}), 404
 
-    selected_indices = data.get("selected_indices", [])
-    if not selected_indices:
-        return jsonify({"error": "Selecione ao menos uma camada para gerar o HTML"}), 400
-
-    fit_to_selection = bool(data.get("fit_to_selection", False))
-    mobile_mode = data.get("mobile_mode", "proportional")
-    layer_configs = data.get("layer_configs", {})
+    has_web_sel = params["web_extractor"] is not None and bool(params["web_selected_indices"])
+    has_mob_sel = params["mobile_extractor"] is not None and bool(params["mobile_selected_indices"])
+    if not has_web_sel and not has_mob_sel:
+        return jsonify({"error": "Selecione ao menos uma camada (Web ou Mobile) para gerar o HTML"}), 400
 
     try:
-        extractor: PSDExtractor = session["extractor"]
-        zip_buffer = extractor.export_html_to_zip(
-            selected_indices=selected_indices,
-            fit_to_selection=fit_to_selection,
-            responsive=True,
-            mobile_mode=mobile_mode,
-            layer_configs=layer_configs
+        zip_buffer = export_combined_html_to_zip(
+            web_extractor=params["web_extractor"],
+            web_selected_indices=params["web_selected_indices"],
+            mobile_extractor=params["mobile_extractor"],
+            mobile_selected_indices=params["mobile_selected_indices"],
+            images_base_url=params["images_base_url"] or "images",
+            component_slug=params["component_slug"],
+            image_prefix=params["image_prefix"],
+            fit_to_selection=params["fit_to_selection"],
+            title=params["title"]
         )
 
-        base_name = os.path.splitext(session["filename"])[0]
-        zip_filename = f"{base_name}_html_banner.zip"
-
+        zip_filename = f"{params['base_name']}_web_mobile.zip"
         return send_file(
             zip_buffer,
             mimetype="application/zip",
@@ -414,34 +453,42 @@ def export_html_zip():
 
 @app.route('/api/html/export/single', methods=['POST'])
 def export_html_single():
-    """Exporta um arquivo HTML único e autônomo com as imagens embutidas em Base64."""
+    """
+    Exporta um único arquivo .html combinando Web & Mobile.
+    Se images_base_url for informada, referencia as imagens pela URL informada;
+    caso contrário, embute as imagens em Base64.
+    """
     data = request.json or {}
-    session_id = data.get("session_id")
-    session = SESSIONS.get(session_id)
-    if not session:
+    params = _extract_combined_request(data)
+    if params["web_extractor"] is None and params["mobile_extractor"] is None:
         return jsonify({"error": "Sessão não encontrada"}), 404
 
-    selected_indices = data.get("selected_indices", [])
-    if not selected_indices:
-        return jsonify({"error": "Selecione ao menos uma camada para gerar o HTML"}), 400
+    has_web_sel = params["web_extractor"] is not None and bool(params["web_selected_indices"])
+    has_mob_sel = params["mobile_extractor"] is not None and bool(params["mobile_selected_indices"])
+    if not has_web_sel and not has_mob_sel:
+        return jsonify({"error": "Selecione ao menos uma camada (Web ou Mobile) para gerar o HTML"}), 400
 
-    fit_to_selection = bool(data.get("fit_to_selection", False))
-    mobile_mode = data.get("mobile_mode", "proportional")
-    layer_configs = data.get("layer_configs", {})
+    custom_base_url = params["images_base_url"]
+    if "embed_base64" in data:
+        embed_base64 = bool(data.get("embed_base64"))
+    else:
+        embed_base64 = not bool(custom_base_url)
 
     try:
-        extractor: PSDExtractor = session["extractor"]
-        html_code = extractor.export_html_single_file(
-            selected_indices=selected_indices,
-            fit_to_selection=fit_to_selection,
-            responsive=True,
-            mobile_mode=mobile_mode,
-            layer_configs=layer_configs
+        html_code, _ = generate_combined_web_mobile_html(
+            web_extractor=params["web_extractor"],
+            web_selected_indices=params["web_selected_indices"],
+            mobile_extractor=params["mobile_extractor"],
+            mobile_selected_indices=params["mobile_selected_indices"],
+            embed_base64=embed_base64,
+            images_base_url=custom_base_url or "images",
+            component_slug=params["component_slug"],
+            image_prefix=params["image_prefix"],
+            fit_to_selection=params["fit_to_selection"],
+            title=params["title"]
         )
 
-        base_name = os.path.splitext(session["filename"])[0]
-        filename = f"{base_name}_banner_reconstrucao.html"
-
+        filename = f"{params['base_name']}_web_mobile.html"
         return send_file(
             io.BytesIO(html_code.encode("utf-8")),
             mimetype="text/html",
@@ -455,36 +502,36 @@ def export_html_single():
 
 @app.route('/api/html/export/folder', methods=['POST'])
 def export_html_folder():
-    """Salva o pacote HTML do banner diretamente em uma pasta local do computador."""
+    """Salva index.html (Web & Mobile combinados) e a pasta images/ diretamente em uma pasta local."""
     data = request.json or {}
-    session_id = data.get("session_id")
-    session = SESSIONS.get(session_id)
-    if not session:
+    params = _extract_combined_request(data)
+    if params["web_extractor"] is None and params["mobile_extractor"] is None:
         return jsonify({"error": "Sessão não encontrada"}), 404
 
     output_dir = data.get("output_dir", "").strip()
     if not output_dir:
         return jsonify({"error": "Caminho da pasta de destino não informado"}), 400
 
-    selected_indices = data.get("selected_indices", [])
-    if not selected_indices:
-        return jsonify({"error": "Selecione ao menos uma camada para gerar o HTML"}), 400
+    has_web_sel = params["web_extractor"] is not None and bool(params["web_selected_indices"])
+    has_mob_sel = params["mobile_extractor"] is not None and bool(params["mobile_selected_indices"])
+    if not has_web_sel and not has_mob_sel:
+        return jsonify({"error": "Selecione ao menos uma camada (Web ou Mobile) para gerar o HTML"}), 400
 
     embed_base64 = bool(data.get("embed_base64", False))
-    fit_to_selection = bool(data.get("fit_to_selection", False))
-    mobile_mode = data.get("mobile_mode", "proportional")
-    layer_configs = data.get("layer_configs", {})
 
     try:
-        extractor: PSDExtractor = session["extractor"]
-        saved_paths = extractor.export_html_to_directory(
+        saved_paths = export_combined_html_to_directory(
             output_dir=output_dir,
-            selected_indices=selected_indices,
+            web_extractor=params["web_extractor"],
+            web_selected_indices=params["web_selected_indices"],
+            mobile_extractor=params["mobile_extractor"],
+            mobile_selected_indices=params["mobile_selected_indices"],
             embed_base64=embed_base64,
-            fit_to_selection=fit_to_selection,
-            responsive=True,
-            mobile_mode=mobile_mode,
-            layer_configs=layer_configs
+            images_base_url=params["images_base_url"] or "images",
+            component_slug=params["component_slug"],
+            image_prefix=params["image_prefix"],
+            fit_to_selection=params["fit_to_selection"],
+            title=params["title"]
         )
 
         return jsonify({

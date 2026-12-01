@@ -6,12 +6,48 @@ Utiliza psd-tools e Pillow para manipulação e exportação.
 import io
 import os
 import re
+import html
 import base64
 import zipfile
+import unicodedata
 from typing import Dict, List, Optional, Tuple, Any
 from PIL import Image
 from psd_tools import PSDImage
 from psd_tools.api.layers import Layer, Group
+
+
+def fmt_pct(val: float) -> str:
+    """Formata porcentagem CSS de forma limpa (ex: 0.0000 -> '0', 100.0000 -> '100', 18.7500 -> '18.75')."""
+    s = f"{val:.4f}".rstrip("0").rstrip(".")
+    return "0" if s in ("", "-0") else s
+
+
+def slugify_css(text: str, fallback: str = "psd") -> str:
+    """Gera um slug CSS válido em minúsculas (ex: 'cab CAT barcos tela' -> 'cab-cat-barcos-tela')."""
+    if not text or not text.strip():
+        return fallback
+    normalized = unicodedata.normalize("NFKD", text.strip())
+    ascii_only = normalized.encode("ascii", "ignore").decode("ascii").lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_only).strip("-")
+    if not slug:
+        return fallback
+    if slug[0].isdigit():
+        slug = f"p-{slug}"
+    return slug[:48].rstrip("-") or fallback
+
+
+def sanitize_web_filename(name: str, fallback: str = "camada", max_len: int = 64) -> str:
+    """Sanitiza nome de camada para arquivo compatível com Web/WordPress (ASCII, sem acentos, espaços -> '-')."""
+    if not name or not name.strip():
+        return fallback
+    normalized = unicodedata.normalize("NFKD", name.strip())
+    ascii_only = normalized.encode("ascii", "ignore").decode("ascii")
+    cleaned = re.sub(r"[^A-Za-z0-9\s_-]", "", ascii_only)
+    cleaned = re.sub(r"\s+", "-", cleaned.strip())
+    cleaned = re.sub(r"-{2,}", "-", cleaned)
+    cleaned = cleaned.strip("-")[:max_len].rstrip("-")
+    return cleaned if cleaned else fallback
+
 
 def sanitize_filename(name: str, fallback: str = "camada") -> str:
     """Sanitiza o nome de uma camada para um nome de arquivo válido no Windows/Linux."""
@@ -26,7 +62,7 @@ def sanitize_filename(name: str, fallback: str = "camada") -> str:
     return cleaned if cleaned else fallback
 
 
-def scope_css(css_text: str, prefix: str) -> str:
+def scope_css(css_text: str, prefix: str, indent: str = "  ") -> str:
     """
     Prefixa todos os seletores CSS com um seletor pai (ex: 'body:not(.view-mobile)').
     Mantém intactas e válidas as declarações de propriedades dentro dos blocos { ... }.
@@ -45,13 +81,13 @@ def scope_css(css_text: str, prefix: str) -> str:
                 rest = line[idx:]
                 selectors = [s.strip() for s in selector_part.split(",") if s.strip()]
                 scoped = ", ".join(f"{prefix} {s}" for s in selectors)
-                lines.append(f"  {scoped} {rest}")
+                lines.append(f"{indent}{scoped} {rest}")
                 if "}" not in rest:
                     in_block = True
             else:
-                lines.append("  " + line)
+                lines.append(indent + line)
         else:
-            lines.append("  " + line)
+            lines.append(indent + line)
             if "}" in stripped:
                 in_block = False
     return "\n".join(lines)
@@ -364,56 +400,62 @@ class PSDExtractor:
         responsive: bool = True,
         mobile_mode: str = "stack",
         layer_configs: Optional[Dict[str, Any]] = None,
-        view_mode: str = "responsive"
+        view_mode: str = "responsive",
+        preview_mode: bool = False,
+        include_view_modes: bool = False,
+        images_only: bool = False
     ) -> Tuple[str, str, Dict[str, bytes]]:
         """
-        Gera HTML e CSS renderizáveis reconstruindo a composição do PSD com suas peças separadas,
-        permitindo que cada peça seja renderizada de forma diferente na Web (Desktop) e no Mobile.
+        Gera HTML renderizável reconstruindo apenas as camadas selecionadas do PSD.
+        - images_only=True: retorna única e exclusivamente as tags <img src="..."> puras,
+          sem nenhum CSS, <div>, <html>, <head>, <body> ou qualquer outro código.
         - fit_to_selection=True: ajusta o tamanho do artboard ao retângulo delimitador exato das
-          camadas selecionadas (sem espaços vazios gigantes).
+          camadas selecionadas.
         - mobile_mode: 'stack' (empilhamento vertical adaptativo) ou 'proportional' (canvas escalonado).
-        - layer_configs: dicionário com regras específicas de cada camada para Web/Mobile:
-          {
-             index: {
-               "target": "all" | "desktop" | "mobile",
-               "mobile_behavior": "stack" | "absolute" | "bg" | "hide",
-               "mobile_align": "center" | "full" | "left" | "right",
-               "mobile_order": int
-             }
-          }
-        - view_mode: 'responsive' (padrão adaptativo com switcher), 'desktop' (foco Web) ou 'mobile' (foco Mobile).
+        - layer_configs: regras específicas por camada para Web/Mobile (target, mobile_behavior,
+          mobile_align, mobile_order).
+        - view_mode: 'responsive' (padrão adaptativo), 'desktop' (foco Web) ou 'mobile' (foco Mobile).
+        - include_view_modes: True inclui classes .psd-web / .psd-mobile no CSS compartilhado.
         Retorna (html_completo, css_completo, dict_imagens_bytes).
         """
         layers_info = {info["index"]: info for info in self.get_layers_info()}
         configs = layer_configs or {}
 
+        # Normaliza e deduplica os índices selecionados pelo usuário
+        normalized_indices: List[int] = []
+        seen_indices = set()
+        for raw_idx in selected_indices:
+            try:
+                idx_int = int(raw_idx)
+            except (TypeError, ValueError):
+                continue
+            if idx_int not in seen_indices:
+                seen_indices.add(idx_int)
+                normalized_indices.append(idx_int)
+
         # Filtra apenas camadas válidas selecionadas com pixels
         valid_indices = [
-            idx for idx in selected_indices
+            idx for idx in normalized_indices
             if idx in layers_info and layers_info[idx]["has_pixels"] and layers_info[idx]["width"] > 0 and layers_info[idx]["height"] > 0
         ]
 
+        doc_title = html.escape(os.path.splitext(self.filename)[0])
+
         # Se nenhuma camada válida for selecionada
         if not valid_indices:
-            doc_title = os.path.splitext(self.filename)[0]
+            if images_only:
+                return "", "", {}
             empty_html = f"""<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
-  <title>{doc_title} - Nenhuma Imagem Selecionada</title>
-  <style>
-    body {{ background: #0f172a; color: #94a3b8; font-family: sans-serif; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; }}
-    .box {{ background: #1e293b; border: 1px dashed #475569; border-radius: 12px; padding: 40px; text-align: center; max-width: 500px; }}
-    h3 {{ color: #f8fafc; margin-bottom: 8px; }}
-  </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{doc_title}</title>
 </head>
 <body>
-  <div class="box">
-    <h3>Nenhuma imagem selecionada</h3>
-    <p>Marque uma ou mais camadas na aba <strong>Camadas</strong> para gerar a composição HTML no tamanho certo.</p>
-  </div>
 </body>
-</html>"""
+</html>
+"""
             return empty_html, "", {}
 
         # Determina a área de corte do artboard para o modo Desktop
@@ -426,13 +468,11 @@ class PSDExtractor:
             artboard_h = max(1, max_y - min_y)
             origin_x = min_x
             origin_y = min_y
-            is_cropped = (origin_x > 0 or origin_y > 0 or artboard_w < self.width or artboard_h < self.height)
         else:
             artboard_w = max(1, self.width)
             artboard_h = max(1, self.height)
             origin_x = 0
             origin_y = 0
-            is_cropped = False
 
         images_bytes: Dict[str, bytes] = {}
         layer_elements: List[str] = []
@@ -481,6 +521,12 @@ class PSDExtractor:
                 else:
                     mobile_behavior = "stack"
 
+            # Em versões dedicadas Web/Mobile, inclui no HTML apenas as camadas visíveis naquele dispositivo
+            if view_mode == "desktop" and target == "mobile":
+                continue
+            if view_mode == "mobile" and (target == "desktop" or mobile_behavior == "hide"):
+                continue
+
             layer_img = self.render_layer_image(idx, mode="cropped", format_type="PNG")
             if layer_img is None:
                 continue
@@ -499,17 +545,20 @@ class PSDExtractor:
             else:
                 img_src = f"{images_dir_rel}/{img_filename}"
 
+            escaped_name = html.escape(info['name'], quote=True)
+
+            if images_only:
+                layer_elements.append(f'<img src="{img_src}" alt="{escaped_name}">')
+                continue
+
             # Posição relativa ao artboard definido
             rel_left = info["left"] - origin_x
             rel_top = info["top"] - origin_y
-            raw_opacity = info.get("opacity", 100)
             blend = blend_mode_map.get(info.get("blend_mode", "normal").lower(), "normal")
 
             # A imagem PNG extraída de layer.composite() já incorpora a opacidade e máscaras originais do PSD.
             # Aplicamos opacity no CSS apenas caso o usuário tenha definido um override em layer_configs.
             custom_opacity = cfg.get("opacity")
-            css_opacity_line = f"\n  opacity: {float(custom_opacity):.2f};" if custom_opacity is not None else ""
-            css_opacity_m_line = f"\n  opacity: {float(custom_opacity):.2f} !important;" if custom_opacity is not None else ""
 
             # Cálculo proporcional para responsividade fluida mantendo proporção 1:1 exata conforme o PSD
             left_pct = (rel_left / artboard_w) * 100.0
@@ -519,423 +568,212 @@ class PSDExtractor:
 
             layer_class = f"psd-layer-{idx}"
             is_full_bg = (w >= artboard_w * 0.98 and h >= artboard_h * 0.98) or (rel_left <= 0 and rel_top <= 0 and w >= artboard_w and h >= artboard_h)
-            img_fit = "cover" if is_full_bg else "contain"
 
-            # === 1. Regra para DESKTOP / WEB ===
+            lp = fmt_pct(left_pct)
+            tp = fmt_pct(top_pct)
+            wp = fmt_pct(w_pct)
+            hp = fmt_pct(h_pct)
+
+            # 1. Desktop
             if target == "mobile":
-                d_rule = f".{layer_class} {{ display: none !important; }}"
+                d_rule = f".{layer_class} {{ display: none; }}"
             else:
-                d_rule = f"""
-.{layer_class} {{
-  position: absolute;
-  left: {left_pct:.4f}%;
-  top: {top_pct:.4f}%;
-  width: {w_pct:.4f}%;
-  height: {h_pct:.4f}%;
-  z-index: {z_idx};{css_opacity_line}
-  mix-blend-mode: {blend};
-  display: block;
-}}
-.{layer_class} img {{
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: {img_fit};
-  pointer-events: none;
-}}
-"""
-            desktop_rules.append(d_rule.strip())
+                decls = [f"left: {lp}%", f"top: {tp}%", f"width: {wp}%", f"height: {hp}%", f"z-index: {z_idx}"]
+                if custom_opacity is not None:
+                    decls.append(f"opacity: {float(custom_opacity):.2f}")
+                if blend != "normal":
+                    decls.append(f"mix-blend-mode: {blend}")
+                d_rule = f".{layer_class} {{ {'; '.join(decls)}; }}"
+                if is_full_bg:
+                    d_rule += f"\n.{layer_class} img {{ object-fit: cover; }}"
+            desktop_rules.append(d_rule)
 
-            # === 2. Regra para MOBILE ===
+            # 2. Mobile (emite regra apenas quando difere do Desktop)
+            m_rule = ""
             if target == "desktop" or mobile_behavior == "hide":
-                m_rule = f".{layer_class} {{ display: none !important; }}"
+                m_rule = f".{layer_class} {{ display: none; }}"
             elif mobile_mode == "proportional" or mobile_behavior == "absolute":
-                m_rule = f"""
-.{layer_class} {{
-  position: absolute !important;
-  left: {left_pct:.4f}% !important;
-  top: {top_pct:.4f}% !important;
-  width: {w_pct:.4f}% !important;
-  height: {h_pct:.4f}% !important;
-  z-index: {z_idx} !important;{css_opacity_m_line}
-  mix-blend-mode: {blend} !important;
-  display: block !important;
-}}
-.{layer_class} img {{
-  display: block !important;
-  width: 100% !important;
-  height: 100% !important;
-  object-fit: {img_fit} !important;
-  pointer-events: none !important;
-}}
-"""
+                if target == "mobile" or mobile_mode == "stack":
+                    m_decls = ["display: block", "position: absolute", f"left: {lp}%", f"top: {tp}%", f"width: {wp}%", f"height: {hp}%", f"z-index: {z_idx}"]
+                    if custom_opacity is not None:
+                        m_decls.append(f"opacity: {float(custom_opacity):.2f}")
+                    if blend != "normal":
+                        m_decls.append(f"mix-blend-mode: {blend}")
+                    m_rule = f".{layer_class} {{ {'; '.join(m_decls)}; }}"
+                    if is_full_bg:
+                        m_rule += f"\n.{layer_class} img {{ object-fit: cover; }}"
             elif mobile_behavior == "bg":
-                m_rule = f"""
-.{layer_class} {{
-  position: absolute !important;
-  top: 0 !important;
-  left: 0 !important;
-  width: 100% !important;
-  height: 100% !important;
-  z-index: 0 !important;{css_opacity_m_line}
-  display: block !important;
-  pointer-events: none !important;
-}}
-.{layer_class} img {{
-  width: 100% !important;
-  height: 100% !important;
-  object-fit: cover !important;
-}}
-"""
+                m_decls = ["display: block", "position: absolute", "top: 0", "left: 0", "width: 100%", "height: 100%", "z-index: 0"]
+                if custom_opacity is not None:
+                    m_decls.append(f"opacity: {float(custom_opacity):.2f}")
+                m_rule = f".{layer_class} {{ {'; '.join(m_decls)}; }}\n.{layer_class} img {{ width: 100%; height: 100%; object-fit: cover; }}"
             else:  # mobile_behavior == "stack"
-                align_style = "margin: 0 auto !important;"
-                img_style = "width: auto !important; max-width: 100% !important;"
-
                 if mobile_align == "full":
-                    align_style = "width: 100% !important; margin: 0 !important;"
-                    img_style = "width: 100% !important; height: auto !important;"
+                    width_decl = "width: 100%"
+                    margin_decl = "margin: 0"
+                    img_decls = "width: 100%; height: auto;"
                 elif mobile_align == "left":
-                    align_style = "margin-right: auto !important; margin-left: 0 !important;"
+                    width_decl = "width: auto"
+                    margin_decl = "margin: 0 auto 0 0"
+                    img_decls = "width: auto; max-width: 100%; height: auto;"
                 elif mobile_align == "right":
-                    align_style = "margin-left: auto !important; margin-right: 0 !important;"
+                    width_decl = "width: auto"
+                    margin_decl = "margin: 0 0 0 auto"
+                    img_decls = "width: auto; max-width: 100%; height: auto;"
+                else:
+                    width_decl = "width: auto"
+                    margin_decl = "margin: 0 auto"
+                    img_decls = "width: auto; max-width: 100%; height: auto;"
 
-                m_rule = f"""
-.{layer_class} {{
-  position: relative !important;
-  max-width: 100% !important;
-  height: auto !important;
-  order: {mobile_order} !important;
-  z-index: {z_idx} !important;{css_opacity_m_line}
-  mix-blend-mode: {blend} !important;
-  display: block !important;
-  {align_style}
-}}
-.{layer_class} img {{
-  {img_style}
-  height: auto !important;
-  display: block !important;
-}}
-"""
-            mobile_rules.append(m_rule.strip())
+                m_decls = ["display: block", "position: relative", "left: auto", "top: auto", width_decl, "max-width: 100%", "height: auto", f"order: {mobile_order}", f"z-index: {z_idx}", margin_decl]
+                if custom_opacity is not None:
+                    m_decls.append(f"opacity: {float(custom_opacity):.2f}")
+                if blend != "normal":
+                    m_decls.append(f"mix-blend-mode: {blend}")
+                m_rule = f".{layer_class} {{ {'; '.join(m_decls)}; }}\n.{layer_class} img {{ {img_decls} }}"
 
-            # Identificadores de dispositivo no elemento
-            device_badge = "Web & Mobile"
-            if target == "desktop": device_badge = "Apenas Web"
-            elif target == "mobile": device_badge = "Apenas Mobile"
+            if m_rule:
+                mobile_rules.append(m_rule)
 
-            element = f"""
-        <div class="psd-layer {layer_class}"
-             id="layer_{idx}"
-             data-name="{info['name']}"
-             data-device="{target}"
-             data-mobile-behavior="{mobile_behavior}"
-             data-x="{rel_left}"
-             data-y="{rel_top}"
-             data-w="{w}"
-             data-h="{h}"
-             data-opacity="{raw_opacity}%"
-             title="{info['name']} [{device_badge}] ({w}×{h}px)">
-          <img src="{img_src}" alt="{info['name']}" loading="lazy" />
-        </div>"""
-            layer_elements.append(element)
+            layer_elements.append(f'    <div class="psd-layer {layer_class}"><img src="{img_src}" alt="{escaped_name}"></div>')
+
+        if images_only:
+            pure_imgs_html = ("\n".join(layer_elements) + "\n") if layer_elements else ""
+            return pure_imgs_html, "", images_bytes
 
         layers_html = "\n".join(layer_elements)
-        desktop_css_content = "\n\n".join(desktop_rules)
-        mobile_css_content = "\n\n".join(mobile_rules)
+        desktop_css_content = "\n".join(desktop_rules)
+        mobile_css_content = "\n".join(mobile_rules)
 
-        scoped_desktop_not_mobile = scope_css(desktop_css_content, "body:not(.view-mobile)")
-        scoped_desktop_view_desktop = scope_css(desktop_css_content, "body.view-desktop")
-        scoped_mobile_not_desktop = scope_css(mobile_css_content, "body:not(.view-desktop)")
-        scoped_mobile_view_mobile = scope_css(mobile_css_content, "body.view-mobile")
+        stack_artboard_props = (
+            "aspect-ratio: auto;\n"
+            "  height: auto;\n"
+            "  min-height: 240px;\n"
+            "  display: flex;\n"
+            "  flex-direction: column;\n"
+            "  align-items: center;\n"
+            "  gap: 16px;\n"
+            "  padding: 24px 16px;"
+        )
+        stack_artboard_props_indented = (
+            "aspect-ratio: auto;\n"
+            "    height: auto;\n"
+            "    min-height: 240px;\n"
+            "    display: flex;\n"
+            "    flex-direction: column;\n"
+            "    align-items: center;\n"
+            "    gap: 16px;\n"
+            "    padding: 24px 16px;"
+        )
 
-        full_css = f"""/* CSS da Composição PSD - Otimizada para Web & Mobile */
-* {{
+        css_parts = [
+            f"""body {{
+  margin: 0;
+}}
+
+.psd-artboard,
+.psd-artboard * {{
   box-sizing: border-box;
   margin: 0;
   padding: 0;
 }}
 
-body {{
-  background-color: #0f172a;
-  color: #f8fafc;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-  transition: all 0.3s ease;
-}}
-
-.psd-stage-container {{
+.psd-artboard {{
+  position: relative;
   width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 16px;
-  transition: max-width 0.3s ease;
-}}
-
-.psd-toolbar {{
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 16px;
-  background: rgba(30, 41, 59, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 8px;
-  font-size: 13px;
-  backdrop-filter: blur(8px);
-  gap: 10px;
-  flex-wrap: wrap;
-}}
-
-.psd-toolbar .title {{
-  font-weight: 600;
-  color: #38bdf8;
-}}
-
-.psd-toolbar .badge {{
-  font-family: monospace;
-  background: rgba(56, 189, 248, 0.15);
-  color: #38bdf8;
-  padding: 2px 8px;
-  border-radius: 4px;
-}}
-
-.device-switcher {{
-  display: flex;
-  gap: 4px;
-  background: rgba(15, 23, 42, 0.6);
-  padding: 3px;
-  border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-}}
-
-.device-btn {{
-  background: transparent;
-  border: none;
-  color: #94a3b8;
-  padding: 4px 10px;
-  border-radius: 4px;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s;
-}}
-
-.device-btn:hover {{
-  color: #fff;
-  background: rgba(255, 255, 255, 0.05);
-}}
-
-.device-btn.active {{
-  color: #38bdf8;
-  background: rgba(56, 189, 248, 0.2);
+  max-width: {artboard_w}px;
+  aspect-ratio: {artboard_w} / {artboard_h};
+  overflow: hidden;
 }}
 
 .psd-layer {{
-  transition: transform 0.15s ease, filter 0.15s ease, outline 0.15s ease;
-  cursor: pointer;
+  position: absolute;
 }}
 
-.psd-layer:hover {{
-  outline: 2px dashed #38bdf8;
-  outline-offset: -2px;
-}}
+.psd-layer img {{
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}}"""
+        ]
 
-#layerTooltip {{
-  position: fixed;
-  display: none;
-  background: rgba(15, 23, 42, 0.95);
-  color: #fff;
-  padding: 6px 12px;
-  border-radius: 6px;
-  font-size: 12px;
-  font-family: monospace;
-  border: 1px solid #38bdf8;
-  pointer-events: none;
-  z-index: 9999;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.5);
-}}
+        has_mobile_diff = (mobile_mode == "stack") or bool(mobile_rules)
 
-/* ======================================================== */
-/* 🖥️ REGRAS DESKTOP (Web / Telas > 768px ou Modo Forçado) */
-/* ======================================================== */
-@media (min-width: 769px) {{
-  body:not(.view-mobile) .psd-stage-container {{
-    max-width: {artboard_w}px;
-  }}
+        if include_view_modes:
+            if desktop_css_content:
+                css_parts.append(desktop_css_content)
 
-  body:not(.view-mobile) .psd-artboard {{
-    position: relative;
-    width: 100%;
-    max-width: {artboard_w}px;
-    aspect-ratio: {artboard_w} / {artboard_h};
-    background-color: transparent;
-    overflow: hidden;
-    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.6);
-    border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-  }}
+            if has_mobile_diff:
+                media_blocks = []
+                if mobile_mode == "stack":
+                    media_blocks.append(f"  .psd-artboard:not(.psd-web) {{\n    {stack_artboard_props_indented}\n  }}")
+                if mobile_css_content:
+                    media_blocks.append(scope_css(mobile_css_content, ".psd-artboard:not(.psd-web)", indent="  "))
+                css_parts.append("@media (max-width: 768px) {\n" + "\n".join(media_blocks) + "\n}")
 
-{scoped_desktop_not_mobile}
-}}
+                forced_mobile_blocks = []
+                if mobile_mode == "stack":
+                    forced_mobile_blocks.append(f".psd-artboard.psd-mobile {{\n  max-width: 480px;\n  {stack_artboard_props}\n}}")
+                else:
+                    forced_mobile_blocks.append(".psd-artboard.psd-mobile {\n  max-width: 480px;\n}")
+                if mobile_css_content:
+                    forced_mobile_blocks.append(scope_css(mobile_css_content, ".psd-artboard.psd-mobile", indent=""))
+                css_parts.append("\n".join(forced_mobile_blocks))
+            else:
+                css_parts.append(".psd-artboard.psd-mobile {\n  max-width: 480px;\n}")
 
-/* Forçar visualização Desktop mesmo em telas menores */
-body.view-desktop .psd-stage-container {{
-  max-width: {artboard_w}px !important;
-}}
-body.view-desktop .psd-artboard {{
-  position: relative !important;
-  width: 100% !important;
-  max-width: {artboard_w}px !important;
-  aspect-ratio: {artboard_w} / {artboard_h} !important;
-  background-color: transparent !important;
-  overflow: hidden !important;
-  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.6) !important;
-  border-radius: 12px !important;
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
-}}
-{scoped_desktop_view_desktop}
-
-/* ======================================================== */
-/* 📱 REGRAS MOBILE (Telas <= 768px ou Modo Mobile Forçado) */
-/* ======================================================== */
-@media (max-width: 768px) {{
-  body:not(.view-desktop) .psd-stage-container {{
-    width: 100% !important;
-    max-width: 480px !important;
-    padding: 8px !important;
-  }}
-
-  body:not(.view-desktop) .psd-artboard {{
-    position: relative !important;
-    width: 100% !important;
-    max-width: 100% !important;
-    background-color: transparent !important;
-    border-radius: 12px !important;
-    border: 1px solid rgba(255, 255, 255, 0.08) !important;
-    box-shadow: 0 15px 30px rgba(0, 0, 0, 0.5) !important;
-    {"aspect-ratio: auto !important; height: auto !important; min-height: 240px !important; display: flex !important; flex-direction: column !important; align-items: center !important; gap: 16px !important; padding: 24px 16px !important; overflow: visible !important;" if mobile_mode == "stack" else f"aspect-ratio: {artboard_w} / {artboard_h} !important; overflow: hidden !important;"}
-  }}
-
-{scoped_mobile_not_desktop}
-}}
-
-/* Forçar visualização Mobile no computador */
-body.view-mobile .psd-stage-container {{
-  width: 100% !important;
-  max-width: 420px !important;
-  padding: 8px !important;
-}}
-body.view-mobile .psd-artboard {{
-  position: relative !important;
-  width: 100% !important;
-  max-width: 100% !important;
-  background-color: transparent !important;
-  border-radius: 12px !important;
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
-  box-shadow: 0 15px 30px rgba(0, 0, 0, 0.5) !important;
-  {"aspect-ratio: auto !important; height: auto !important; min-height: 240px !important; display: flex !important; flex-direction: column !important; align-items: center !important; gap: 16px !important; padding: 24px 16px !important; overflow: visible !important;" if mobile_mode == "stack" else f"aspect-ratio: {artboard_w} / {artboard_h} !important; overflow: hidden !important;"}
-}}
-{scoped_mobile_view_mobile}
-"""
-
-        doc_title = os.path.splitext(self.filename)[0]
-
-        if view_mode == "desktop":
-            body_class = "view-desktop"
-            title_text = f"{doc_title} - Banner Web"
-            active_auto = ""
-            active_desktop = "active"
-            active_mobile = ""
-        elif view_mode == "mobile":
-            body_class = "view-mobile"
-            title_text = f"{doc_title} - Banner Mobile"
-            active_auto = ""
-            active_desktop = ""
-            active_mobile = "active"
+            if view_mode == "desktop":
+                artboard_classes = "psd-artboard psd-web"
+            elif view_mode == "mobile":
+                artboard_classes = "psd-artboard psd-mobile"
+            else:
+                artboard_classes = "psd-artboard"
         else:
-            body_class = ""
-            title_text = f"{doc_title} - Banner Web & Mobile"
-            active_auto = "active"
-            active_desktop = ""
-            active_mobile = ""
+            artboard_classes = "psd-artboard"
+            if view_mode == "desktop":
+                if desktop_css_content:
+                    css_parts.append(desktop_css_content)
+            elif view_mode == "mobile":
+                if mobile_mode == "stack":
+                    css_parts.append(f".psd-artboard {{\n  max-width: 480px;\n  {stack_artboard_props}\n}}")
+                else:
+                    css_parts.append(".psd-artboard {\n  max-width: 480px;\n}")
+                if desktop_css_content:
+                    css_parts.append(desktop_css_content)
+                if mobile_css_content:
+                    css_parts.append(mobile_css_content)
+            else:  # responsive
+                if desktop_css_content:
+                    css_parts.append(desktop_css_content)
+                if has_mobile_diff:
+                    media_blocks = []
+                    if mobile_mode == "stack":
+                        media_blocks.append(f"  .psd-artboard {{\n    {stack_artboard_props_indented}\n  }}")
+                    if mobile_css_content:
+                        indented_mobile = "\n".join(f"  {line}" if line.strip() else "" for line in mobile_css_content.splitlines())
+                        media_blocks.append(indented_mobile)
+                    css_parts.append("@media (max-width: 768px) {\n" + "\n".join(media_blocks) + "\n}")
 
-        body_attr = f' class="{body_class}"' if body_class else ""
+        full_css = "\n\n".join(css_parts) + "\n"
+
+        if embed_base64:
+            style_tag = f"  <style>\n{full_css}  </style>"
+        else:
+            style_tag = '  <link rel="stylesheet" href="style.css">'
 
         html_content = f"""<!DOCTYPE html>
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{title_text}</title>
-  {"" if embed_base64 else '<link rel="stylesheet" href="style.css">'}
-  {f"<style>{full_css}</style>" if embed_base64 else ""}
+  <title>{doc_title}</title>
+{style_tag}
 </head>
-<body{body_attr}>
-
-  <div class="psd-stage-container">
-    <div class="psd-toolbar">
-      <span class="title">🖼️ {doc_title}</span>
-      <div style="display: flex; gap: 8px; align-items: center;">
-        <span class="badge">{artboard_w} × {artboard_h} px</span>
-        <span class="badge">{len(layer_elements)} Peças</span>
-        {'<span class="badge" style="background:rgba(245,158,11,0.15);color:#fbbf24;border:1px solid rgba(245,158,11,0.3);">Tamanho Ajustado</span>' if is_cropped else '<span class="badge">Canvas Completo</span>'}
-      </div>
-      <div class="device-switcher">
-        <button class="device-btn {active_auto}" id="btnViewAuto" onclick="setDeviceView('auto')" title="Adapta automaticamente conforme o tamanho da tela">⚡ Auto</button>
-        <button class="device-btn {active_desktop}" id="btnViewDesktop" onclick="setDeviceView('desktop')" title="Força visualização Web / Desktop">🖥️ Web</button>
-        <button class="device-btn {active_mobile}" id="btnViewMobile" onclick="setDeviceView('mobile')" title="Força visualização Mobile">📱 Mobile</button>
-      </div>
-    </div>
-
-    <!-- Artboard Renderizável do PSD -->
-    <div class="psd-artboard" id="artboard" style="aspect-ratio: {artboard_w} / {artboard_h}; max-width: {artboard_w}px;">
+<body>
+  <div class="{artboard_classes}">
 {layers_html}
-    </div>
   </div>
-
-  <div id="layerTooltip"></div>
-
-  <script>
-    // Alternância de visualização Web vs Mobile
-    function setDeviceView(mode) {{
-      document.body.classList.remove('view-desktop', 'view-mobile');
-      document.querySelectorAll('.device-btn').forEach(b => b.classList.remove('active'));
-
-      if (mode === 'desktop') {{
-        document.body.classList.add('view-desktop');
-        document.getElementById('btnViewDesktop').classList.add('active');
-      }} else if (mode === 'mobile') {{
-        document.body.classList.add('view-mobile');
-        document.getElementById('btnViewMobile').classList.add('active');
-      }} else {{
-        document.getElementById('btnViewAuto').classList.add('active');
-      }}
-    }}
-
-    // Inspetor visual ao passar o mouse sobre cada camada
-    const tooltip = document.getElementById('layerTooltip');
-    const layers = document.querySelectorAll('.psd-layer');
-
-    layers.forEach(l => {{
-      l.addEventListener('mousemove', (e) => {{
-        tooltip.style.display = 'block';
-        tooltip.style.left = (e.clientX + 14) + 'px';
-        tooltip.style.top = (e.clientY + 14) + 'px';
-        const deviceText = l.dataset.device === 'desktop' ? 'Apenas Web' : (l.dataset.device === 'mobile' ? 'Apenas Mobile' : 'Web & Mobile');
-        tooltip.innerHTML = `<strong>${{l.dataset.name}}</strong><br>Exibição: ${{deviceText}}<br>Comportamento: ${{l.dataset.mobileBehavior || 'Padrão'}}<br>Dim: ${{l.dataset.w}}×${{l.dataset.h}}px | Pos: X:${{l.dataset.x}}, Y:${{l.dataset.y}}`;
-      }});
-
-      l.addEventListener('mouseleave', () => {{
-        tooltip.style.display = 'none';
-      }});
-    }});
-  </script>
 </body>
 </html>
 """
@@ -949,61 +787,14 @@ body.view-mobile .psd-artboard {{
         mobile_mode: str = "stack",
         layer_configs: Optional[Dict[str, Any]] = None
     ) -> io.BytesIO:
-        """
-        Gera um arquivo ZIP completo contendo:
-        - index.html (banner responsivo auto-adaptativo para Web & Mobile)
-        - banner_web.html (versão dedicada para páginas Web/Desktop)
-        - banner_mobile.html (versão dedicada para páginas Mobile)
-        - style.css
-        - images/... (todas as peças recortadas da composição)
-        """
-        # 1. Página principal auto-responsiva
-        html_code, css_code, images_bytes = self.generate_renderable_html(
-            selected_indices=selected_indices,
-            embed_base64=False,
-            images_dir_rel="images",
-            fit_to_selection=fit_to_selection,
-            responsive=responsive,
-            mobile_mode=mobile_mode,
-            layer_configs=layer_configs,
-            view_mode="responsive"
+        """Gera pacote .ZIP com index.html no formato limpo Web & Mobile e pasta images/."""
+        return export_combined_html_to_zip(
+            web_extractor=self,
+            web_selected_indices=selected_indices,
+            mobile_extractor=None,
+            mobile_selected_indices=None,
+            fit_to_selection=fit_to_selection
         )
-
-        # 2. Versão dedicada Web
-        web_code, _, _ = self.generate_renderable_html(
-            selected_indices=selected_indices,
-            embed_base64=False,
-            images_dir_rel="images",
-            fit_to_selection=fit_to_selection,
-            responsive=responsive,
-            mobile_mode=mobile_mode,
-            layer_configs=layer_configs,
-            view_mode="desktop"
-        )
-
-        # 3. Versão dedicada Mobile
-        mobile_code, _, _ = self.generate_renderable_html(
-            selected_indices=selected_indices,
-            embed_base64=False,
-            images_dir_rel="images",
-            fit_to_selection=fit_to_selection,
-            responsive=responsive,
-            mobile_mode=mobile_mode,
-            layer_configs=layer_configs,
-            view_mode="mobile"
-        )
-
-        zip_buffer = io.BytesIO()
-        with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr("index.html", html_code)
-            zf.writestr("banner_web.html", web_code)
-            zf.writestr("banner_mobile.html", mobile_code)
-            zf.writestr("style.css", css_code)
-            for img_name, img_data in images_bytes.items():
-                zf.writestr(f"images/{img_name}", img_data)
-
-        zip_buffer.seek(0)
-        return zip_buffer
 
     def export_html_single_file(
         self,
@@ -1014,18 +805,14 @@ body.view-mobile .psd-artboard {{
         layer_configs: Optional[Dict[str, Any]] = None,
         view_mode: str = "responsive"
     ) -> str:
-        """
-        Gera um arquivo HTML autônomo (single-file) com todas as peças incorporadas em Base64.
-        Renderiza com suporte completo a Web e Mobile sem requisições externas.
-        """
-        html_code, _, _ = self.generate_renderable_html(
-            selected_indices=selected_indices,
+        """Gera arquivo HTML único autônomo (Base64) no formato limpo Web & Mobile."""
+        html_code, _ = generate_combined_web_mobile_html(
+            web_extractor=self,
+            web_selected_indices=selected_indices,
+            mobile_extractor=None,
+            mobile_selected_indices=None,
             embed_base64=True,
-            fit_to_selection=fit_to_selection,
-            responsive=responsive,
-            mobile_mode=mobile_mode,
-            layer_configs=layer_configs,
-            view_mode=view_mode
+            fit_to_selection=fit_to_selection
         )
         return html_code
 
@@ -1039,74 +826,507 @@ body.view-mobile .psd-artboard {{
         mobile_mode: str = "stack",
         layer_configs: Optional[Dict[str, Any]] = None
     ) -> List[str]:
-        """
-        Salva o pacote HTML do banner em uma pasta local do computador,
-        com as peças separadas e renderização para Web e Mobile.
-        """
-        os.makedirs(output_dir, exist_ok=True)
-        saved_paths = []
-
-        # 1. Página principal responsiva
-        html_code, css_code, images_bytes = self.generate_renderable_html(
-            selected_indices=selected_indices,
+        """Salva index.html e pasta images/ em diretório local."""
+        return export_combined_html_to_directory(
+            output_dir=output_dir,
+            web_extractor=self,
+            web_selected_indices=selected_indices,
+            mobile_extractor=None,
+            mobile_selected_indices=None,
             embed_base64=embed_base64,
-            images_dir_rel="images",
-            fit_to_selection=fit_to_selection,
-            responsive=responsive,
-            mobile_mode=mobile_mode,
-            layer_configs=layer_configs,
-            view_mode="responsive"
+            fit_to_selection=fit_to_selection
         )
 
-        html_path = os.path.join(output_dir, "index.html")
-        with open(html_path, "w", encoding="utf-8") as f:
-            f.write(html_code)
-        saved_paths.append(html_path)
 
-        # 2. Versões específicas Web e Mobile
-        web_code, _, _ = self.generate_renderable_html(
-            selected_indices=selected_indices,
-            embed_base64=embed_base64,
-            images_dir_rel="images",
-            fit_to_selection=fit_to_selection,
-            responsive=responsive,
-            mobile_mode=mobile_mode,
-            layer_configs=layer_configs,
-            view_mode="desktop"
+_BLEND_MODE_MAP = {
+    "normal": "normal",
+    "multiply": "multiply",
+    "screen": "screen",
+    "overlay": "overlay",
+    "darken": "darken",
+    "lighten": "lighten",
+    "color_dodge": "color-dodge",
+    "color_burn": "color-burn",
+    "hard_light": "hard-light",
+    "soft_light": "soft-light",
+    "difference": "difference",
+    "exclusion": "exclusion",
+    "hue": "hue",
+    "saturation": "saturation",
+    "color": "color",
+    "luminosity": "luminosity",
+}
+
+
+def _normalize_valid_indices(extractor: PSDExtractor, selected_indices: Optional[List[int]]) -> List[int]:
+    """Normaliza, deduplica e filtra apenas camadas válidas com pixels do PSD."""
+    layers_info = {info["index"]: info for info in extractor.get_layers_info()}
+    if selected_indices is None:
+        return sorted([
+            info["index"] for info in layers_info.values()
+            if info["has_pixels"] and not info["is_group"] and info.get("visible", True)
+            and info["width"] > 0 and info["height"] > 0
+        ])
+
+    valid: List[int] = []
+    seen = set()
+    for raw_idx in selected_indices:
+        try:
+            idx_int = int(raw_idx)
+        except (TypeError, ValueError):
+            continue
+        if idx_int in seen:
+            continue
+        seen.add(idx_int)
+        info = layers_info.get(idx_int)
+        if info and info["has_pixels"] and info["width"] > 0 and info["height"] > 0:
+            valid.append(idx_int)
+    return sorted(valid)
+
+
+def _compute_artboard_bounds(
+    extractor: PSDExtractor,
+    valid_indices: List[int],
+    fit_to_selection: bool
+) -> Tuple[int, int, int, int]:
+    """Retorna (artboard_w, artboard_h, origin_x, origin_y)."""
+    if fit_to_selection and valid_indices:
+        layers_info = {info["index"]: info for info in extractor.get_layers_info()}
+        min_x = min(layers_info[idx]["left"] for idx in valid_indices)
+        min_y = min(layers_info[idx]["top"] for idx in valid_indices)
+        max_x = max(layers_info[idx]["left"] + layers_info[idx]["width"] for idx in valid_indices)
+        max_y = max(layers_info[idx]["top"] + layers_info[idx]["height"] for idx in valid_indices)
+        return max(1, max_x - min_x), max(1, max_y - min_y), min_x, min_y
+    return max(1, extractor.width), max(1, extractor.height), 0, 0
+
+
+def generate_combined_web_mobile_html(
+    web_extractor: Optional[PSDExtractor] = None,
+    web_selected_indices: Optional[List[int]] = None,
+    mobile_extractor: Optional[PSDExtractor] = None,
+    mobile_selected_indices: Optional[List[int]] = None,
+    embed_base64: bool = False,
+    images_base_url: str = "images",
+    component_slug: Optional[str] = None,
+    image_prefix: Optional[str] = None,
+    fit_to_selection: bool = False,
+    title: Optional[str] = None
+) -> Tuple[str, Dict[str, bytes]]:
+    """
+    Gera o HTML completo combinando o PSD Web (Desktop) e o PSD Mobile (Celular)
+    em um único componente responsivo com escopo isolado e fundo transparente:
+      - Telas > 768px: exibe o artboard do PSD Web e oculta o Mobile.
+      - Telas <= 768px: oculta o Web e exibe o artboard do PSD Mobile.
+    Retorna (html_completo, dict_imagens_bytes).
+    """
+    primary_extractor = web_extractor or mobile_extractor
+    if primary_extractor is None:
+        empty_html = """<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Web & Mobile</title>
+</head>
+<body>
+</body>
+</html>
+"""
+        return empty_html, {}
+
+    raw_title = (title or os.path.splitext(primary_extractor.filename)[0]).strip()
+    escaped_title = html.escape(raw_title, quote=True)
+
+    slug = slugify_css(component_slug or raw_title, fallback="psd")
+    comp = f"{slug}-comp"
+
+    raw_img_prefix = (image_prefix if image_prefix is not None and image_prefix.strip() else slug.replace("-", "_")).strip()
+    img_prefix = sanitize_web_filename(raw_img_prefix, fallback="psd", max_len=40).replace("-", "_")
+
+    base_url = (images_base_url or "images").strip().rstrip("/")
+    images_bytes: Dict[str, bytes] = {}
+
+    # === 1. Processa camadas WEB ===
+    has_web = False
+    web_w, web_h = 1920, 1080
+    web_css_lines: List[str] = []
+    web_html_lines: List[str] = []
+
+    if web_extractor is not None:
+        web_valid = _normalize_valid_indices(web_extractor, web_selected_indices)
+        if web_valid:
+            has_web = True
+            web_layers_map = {info["index"]: info for info in web_extractor.get_layers_info()}
+            web_w, web_h, web_ox, web_oy = _compute_artboard_bounds(web_extractor, web_valid, fit_to_selection)
+
+            for idx in web_valid:
+                info = web_layers_map[idx]
+                layer_img = web_extractor.render_layer_image(idx, mode="cropped", format_type="PNG")
+                if layer_img is None:
+                    continue
+
+                buf = io.BytesIO()
+                layer_img.save(buf, format="PNG")
+                img_bytes = buf.getvalue()
+
+                safe_layer = sanitize_web_filename(info["name"], fallback=f"camada-{idx+1}")
+                img_filename = f"{img_prefix}_{idx+1:03d}_{safe_layer}.png"
+                images_bytes[img_filename] = img_bytes
+
+                if embed_base64:
+                    b64 = base64.b64encode(img_bytes).decode("utf-8")
+                    img_src = f"data:image/png;base64,{b64}"
+                else:
+                    img_src = f"{base_url}/{img_filename}"
+
+                rel_left = info["left"] - web_ox
+                rel_top = info["top"] - web_oy
+                w = info["width"]
+                h = info["height"]
+
+                left_pct = (rel_left / web_w) * 100.0
+                top_pct = (rel_top / web_h) * 100.0
+                w_pct = (w / web_w) * 100.0
+                h_pct = (h / web_h) * 100.0
+                z_idx = idx + 1
+
+                blend = _BLEND_MODE_MAP.get(info.get("blend_mode", "normal").lower(), "normal")
+                blend_str = f" mix-blend-mode: {blend};" if blend != "normal" else ""
+
+                web_css_lines.append(
+                    f"    .{comp}__artboard--web .psd-layer-{idx} {{ "
+                    f"left: {left_pct:.4f}%; top: {top_pct:.4f}%; width: {w_pct:.4f}%; height: {h_pct:.4f}%; z-index: {z_idx};{blend_str} }}"
+                )
+                is_full_bg = (w >= web_w * 0.98 and h >= web_h * 0.98) or (rel_left <= 0 and rel_top <= 0 and w >= web_w and h >= web_h)
+                if is_full_bg:
+                    web_css_lines.append(f"    .{comp}__artboard--web .psd-layer-{idx} img {{ object-fit: cover; }}")
+
+                alt_text = html.escape(info["name"], quote=True)
+                web_html_lines.append(
+                    f'        <div class="psd-layer psd-layer-{idx}"><img src="{img_src}" alt="{alt_text}"></div>'
+                )
+
+    # === 2. Processa camadas MOBILE ===
+    has_mobile = False
+    mob_w, mob_h = 1080, 1920
+    mob_css_lines: List[str] = []
+    mob_html_lines: List[str] = []
+
+    if mobile_extractor is not None:
+        mob_valid = _normalize_valid_indices(mobile_extractor, mobile_selected_indices)
+        if mob_valid:
+            has_mobile = True
+            mob_layers_map = {info["index"]: info for info in mobile_extractor.get_layers_info()}
+            mob_w, mob_h, mob_ox, mob_oy = _compute_artboard_bounds(mobile_extractor, mob_valid, fit_to_selection)
+
+            for seq_z, idx in enumerate(mob_valid, start=1):
+                info = mob_layers_map[idx]
+                layer_img = mobile_extractor.render_layer_image(idx, mode="cropped", format_type="PNG")
+                if layer_img is None:
+                    continue
+
+                buf = io.BytesIO()
+                layer_img.save(buf, format="PNG")
+                img_bytes = buf.getvalue()
+
+                safe_layer = sanitize_web_filename(info["name"], fallback=f"camada-{idx+1}")
+                img_filename = f"{img_prefix}_cel_{idx+1:03d}_{safe_layer}.png"
+                images_bytes[img_filename] = img_bytes
+
+                if embed_base64:
+                    b64 = base64.b64encode(img_bytes).decode("utf-8")
+                    img_src = f"data:image/png;base64,{b64}"
+                else:
+                    img_src = f"{base_url}/{img_filename}"
+
+                rel_left = info["left"] - mob_ox
+                rel_top = info["top"] - mob_oy
+                w = info["width"]
+                h = info["height"]
+
+                left_pct = (rel_left / mob_w) * 100.0
+                top_pct = (rel_top / mob_h) * 100.0
+                w_pct = (w / mob_w) * 100.0
+                h_pct = (h / mob_h) * 100.0
+
+                blend = _BLEND_MODE_MAP.get(info.get("blend_mode", "normal").lower(), "normal")
+                blend_str = f" mix-blend-mode: {blend};" if blend != "normal" else ""
+
+                mob_css_lines.append(
+                    f"    .{comp}__mob-{idx} {{ "
+                    f"left: {fmt_pct(left_pct)}%; top: {fmt_pct(top_pct)}%; width: {fmt_pct(w_pct)}%; height: {fmt_pct(h_pct)}%; z-index: {seq_z};{blend_str} }}"
+                )
+                is_full_bg = (w >= mob_w * 0.98 and h >= mob_h * 0.98) or (rel_left <= 0 and rel_top <= 0 and w >= mob_w and h >= mob_h)
+                if is_full_bg:
+                    mob_css_lines.append(f"    .{comp}__mob-{idx} img {{ object-fit: cover; }}")
+
+                alt_text = html.escape(info["name"], quote=True)
+                mob_html_lines.append(
+                    f'        <div class="{comp}__layer {comp}__mob-{idx}">\n'
+                    f'          <img src="{img_src}" alt="{alt_text}">\n'
+                    f'        </div>'
+                )
+
+    # === 3. Monta o CSS exatamente no formato do componente ===
+    css_sections: List[str] = [
+        f"""    .{comp},
+    .{comp} *,
+    .{comp} *::before,
+    .{comp} *::after {{
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }}
+
+    .{comp} {{
+      --bc-font: 'arista', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+
+      position: relative;
+      width: 100%;
+      background: transparent;
+      font-family: var(--bc-font);
+      font-weight: 400;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      -webkit-tap-highlight-color: transparent;
+    }}
+
+    .{comp}__block {{
+      width: 100%;
+      flex-direction: column;
+      align-items: center;
+      background: transparent;
+    }}"""
+    ]
+
+    if has_web and has_mobile:
+        css_sections.append(
+            f"""    /* Desktop / Web (> 768px): mostra Web e oculta Mobile */
+    .{comp}__block--web {{
+      display: flex;
+      max-width: {web_w}px;
+    }}
+
+    .{comp}__block--mobile {{
+      display: none;
+      max-width: 480px;
+    }}"""
         )
-        web_path = os.path.join(output_dir, "banner_web.html")
-        with open(web_path, "w", encoding="utf-8") as f:
-            f.write(web_code)
-        saved_paths.append(web_path)
-
-        mobile_code, _, _ = self.generate_renderable_html(
-            selected_indices=selected_indices,
-            embed_base64=embed_base64,
-            images_dir_rel="images",
-            fit_to_selection=fit_to_selection,
-            responsive=responsive,
-            mobile_mode=mobile_mode,
-            layer_configs=layer_configs,
-            view_mode="mobile"
+    elif has_web:
+        css_sections.append(
+            f"""    .{comp}__block--web {{
+      display: flex;
+      max-width: {web_w}px;
+    }}"""
         )
-        mobile_path = os.path.join(output_dir, "banner_mobile.html")
-        with open(mobile_path, "w", encoding="utf-8") as f:
-            f.write(mobile_code)
-        saved_paths.append(mobile_path)
+    elif has_mobile:
+        css_sections.append(
+            f"""    .{comp}__block--mobile {{
+      display: flex;
+      max-width: 480px;
+    }}"""
+        )
 
-        # 3. CSS e Imagens (se não estiver embutido em Base64)
-        if not embed_base64:
-            css_path = os.path.join(output_dir, "style.css")
-            with open(css_path, "w", encoding="utf-8") as f:
-                f.write(css_code)
-            saved_paths.append(css_path)
+    if has_web:
+        web_rules_str = "\n".join(web_css_lines)
+        css_sections.append(
+            f"""    /* Artboard Web ({web_w} x {web_h}) */
+    .{comp}__artboard--web {{
+      position: relative;
+      width: 100%;
+      max-width: {web_w}px;
+      aspect-ratio: {web_w} / {web_h};
+      overflow: hidden;
+      background: transparent;
+    }}
 
-            images_dir = os.path.join(output_dir, "images")
-            os.makedirs(images_dir, exist_ok=True)
-            for img_name, img_data in images_bytes.items():
-                img_path = os.path.join(images_dir, img_name)
-                with open(img_path, "wb") as f:
-                    f.write(img_data)
-                saved_paths.append(img_path)
+    .{comp}__artboard--web .psd-layer {{
+      position: absolute;
+      mix-blend-mode: normal;
+      display: block;
+      background: transparent;
+    }}
 
-        return saved_paths
+    .{comp}__artboard--web .psd-layer img {{
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      pointer-events: none;
+    }}
+
+{web_rules_str}"""
+        )
+
+    if has_mobile:
+        mob_rules_str = "\n".join(mob_css_lines)
+        css_sections.append(
+            f"""    /* Artboard Mobile ({mob_w} x {mob_h}) */
+    .{comp}__artboard--mobile {{
+      position: relative;
+      width: 100%;
+      max-width: 480px;
+      aspect-ratio: {mob_w} / {mob_h};
+      overflow: hidden;
+      background: transparent;
+    }}
+
+    .{comp}__artboard--mobile .{comp}__layer {{
+      position: absolute;
+      background: transparent;
+    }}
+
+    .{comp}__artboard--mobile .{comp}__layer img {{
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      pointer-events: none;
+    }}
+
+{mob_rules_str}"""
+        )
+
+    if has_web and has_mobile:
+        css_sections.append(
+            f"""    /* Mobile (<= 768px): oculta Web e mostra Mobile */
+    @media (max-width: 768px) {{
+      .{comp}__block--web {{
+        display: none;
+      }}
+
+      .{comp}__block--mobile {{
+        display: flex;
+      }}
+    }}"""
+        )
+
+    full_css = "\n\n".join(css_sections)
+
+    # === 4. Monta o HTML ===
+    body_blocks: List[str] = []
+    if has_web:
+        web_layers_html = "\n".join(web_html_lines)
+        body_blocks.append(
+            f"""    <!-- Visão Web -->
+    <div class="{comp}__block {comp}__block--web">
+      <div class="psd-artboard {comp}__artboard--web">
+{web_layers_html}
+      </div>
+    </div>"""
+        )
+
+    if has_mobile:
+        mob_layers_html = "\n".join(mob_html_lines)
+        body_blocks.append(
+            f"""    <!-- Visão Mobile -->
+    <div class="{comp}__block {comp}__block--mobile">
+      <div class="psd-artboard {comp}__artboard--mobile">
+{mob_layers_html}
+      </div>
+    </div>"""
+        )
+
+    blocks_html = "\n\n".join(body_blocks)
+
+    html_content = f"""<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{escaped_title} — Web & Mobile</title>
+  <style>
+{full_css}
+  </style>
+</head>
+<body>
+  <section class="{comp}" id="{slug}-web-mobile" aria-label="{escaped_title}">
+{blocks_html}
+  </section>
+</body>
+</html>
+"""
+    return html_content, images_bytes
+
+
+def export_combined_html_to_zip(
+    web_extractor: Optional[PSDExtractor] = None,
+    web_selected_indices: Optional[List[int]] = None,
+    mobile_extractor: Optional[PSDExtractor] = None,
+    mobile_selected_indices: Optional[List[int]] = None,
+    images_base_url: str = "images",
+    component_slug: Optional[str] = None,
+    image_prefix: Optional[str] = None,
+    fit_to_selection: bool = False,
+    title: Optional[str] = None
+) -> io.BytesIO:
+    """Gera um ZIP contendo index.html (Web & Mobile) e a pasta images/ com as peças selecionadas dos dois PSDs."""
+    html_code, images_bytes = generate_combined_web_mobile_html(
+        web_extractor=web_extractor,
+        web_selected_indices=web_selected_indices,
+        mobile_extractor=mobile_extractor,
+        mobile_selected_indices=mobile_selected_indices,
+        embed_base64=False,
+        images_base_url=images_base_url or "images",
+        component_slug=component_slug,
+        image_prefix=image_prefix,
+        fit_to_selection=fit_to_selection,
+        title=title
+    )
+
+    zip_buffer = io.BytesIO()
+    with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("index.html", html_code)
+        for img_name, img_data in images_bytes.items():
+            zf.writestr(f"images/{img_name}", img_data)
+
+    zip_buffer.seek(0)
+    return zip_buffer
+
+
+def export_combined_html_to_directory(
+    output_dir: str,
+    web_extractor: Optional[PSDExtractor] = None,
+    web_selected_indices: Optional[List[int]] = None,
+    mobile_extractor: Optional[PSDExtractor] = None,
+    mobile_selected_indices: Optional[List[int]] = None,
+    embed_base64: bool = False,
+    images_base_url: str = "images",
+    component_slug: Optional[str] = None,
+    image_prefix: Optional[str] = None,
+    fit_to_selection: bool = False,
+    title: Optional[str] = None
+) -> List[str]:
+    """Salva index.html (Web & Mobile) e a pasta images/ em uma pasta local."""
+    os.makedirs(output_dir, exist_ok=True)
+    saved_paths: List[str] = []
+
+    html_code, images_bytes = generate_combined_web_mobile_html(
+        web_extractor=web_extractor,
+        web_selected_indices=web_selected_indices,
+        mobile_extractor=mobile_extractor,
+        mobile_selected_indices=mobile_selected_indices,
+        embed_base64=embed_base64,
+        images_base_url=images_base_url or "images",
+        component_slug=component_slug,
+        image_prefix=image_prefix,
+        fit_to_selection=fit_to_selection,
+        title=title
+    )
+
+    html_path = os.path.join(output_dir, "index.html")
+    with open(html_path, "w", encoding="utf-8") as f:
+        f.write(html_code)
+    saved_paths.append(html_path)
+
+    if not embed_base64 and images_bytes:
+        images_dir = os.path.join(output_dir, "images")
+        os.makedirs(images_dir, exist_ok=True)
+        for img_name, img_data in images_bytes.items():
+            img_path = os.path.join(images_dir, img_name)
+            with open(img_path, "wb") as f:
+                f.write(img_data)
+            saved_paths.append(img_path)
+
+    return saved_paths

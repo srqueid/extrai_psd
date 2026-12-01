@@ -692,44 +692,89 @@
   </header>
 
   <main>
-    <!-- Dropzone Area -->
-    <section id="uploadSection" class="dropzone-container">
-      <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
-        <input type="file" id="fileInput" class="file-input" accept=".psd,.psb" onchange="handleFileSelected(event)">
-        <div class="dropzone-icon">
-          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-            <polyline points="17 8 12 3 7 8"></polyline>
-            <line x1="12" y1="3" x2="12" y2="15"></line>
-          </svg>
+    <!-- Dropzone Area (Dual PSD: Web + Mobile) -->
+    <section id="uploadSection" class="dropzone-container" style="max-width: 960px; margin: 2rem auto;">
+      <div style="text-align: center; margin-bottom: 1.5rem;">
+        <h2 class="dropzone-title" style="margin-bottom: 0.4rem;">Envie os arquivos PSD da Web e do Celular</h2>
+        <p class="dropzone-subtitle" style="margin: 0;">O sistema junta as camadas selecionadas dos dois PSDs em um único HTML responsivo (Web &gt; 768px e Mobile &le; 768px).</p>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.25rem; width: 100%;">
+        <!-- Dropzone Web -->
+        <div class="dropzone" id="dropzoneWeb" style="padding: 2rem 1.5rem;" onclick="document.getElementById('fileInputWeb').click()">
+          <input type="file" id="fileInputWeb" class="file-input" accept=".psd,.psb" onchange="handleDualFileSelected('web', event)">
+          <div class="dropzone-icon" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8;">🖥️</div>
+          <h3 class="dropzone-title" style="font-size: 1.1rem;">PSD Web (Desktop)</h3>
+          <p class="dropzone-subtitle" id="pendingWebStatus" style="font-size: 0.85rem;">Arraste o PSD de computador ou clique para selecionar</p>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); document.getElementById('fileInputWeb').click()">
+            Selecionar PSD Web
+          </button>
         </div>
-        <h2 class="dropzone-title">Arraste seu arquivo PSD ou clique para selecionar</h2>
-        <p class="dropzone-subtitle">Suporta arquivos .PSD e .PSB com múltiplas camadas, máscaras e transparências.</p>
-        <button type="button" class="btn btn-primary" onclick="event.stopPropagation(); document.getElementById('fileInput').click()">
-          Selecionar Arquivo PSD
+
+        <!-- Dropzone Mobile -->
+        <div class="dropzone" id="dropzoneMobile" style="padding: 2rem 1.5rem;" onclick="document.getElementById('fileInputMobile').click()">
+          <input type="file" id="fileInputMobile" class="file-input" accept=".psd,.psb" onchange="handleDualFileSelected('mobile', event)">
+          <div class="dropzone-icon" style="background: rgba(168, 85, 247, 0.15); color: #c084fc;">📱</div>
+          <h3 class="dropzone-title" style="font-size: 1.1rem;">PSD Mobile (Celular)</h3>
+          <p class="dropzone-subtitle" id="pendingMobileStatus" style="font-size: 0.85rem;">Arraste o PSD de celular ou clique para selecionar</p>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); document.getElementById('fileInputMobile').click()">
+            Selecionar PSD Mobile
+          </button>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-direction: column; align-items: center; gap: 0.6rem; margin-top: 1.5rem;">
+        <button type="button" id="btnStartDualUpload" class="btn btn-primary" style="padding: 0.75rem 2rem; font-size: 0.95rem;" disabled onclick="processDualUpload()">
+          🚀 Carregar PSDs (Web &amp; Mobile)
         </button>
+        <small id="dualUploadHint" style="color: var(--text-muted);">Selecione os arquivos PSD da Web e do Celular para continuar.</small>
       </div>
     </section>
+
+    <!-- Inputs ocultos para adicionar ou substituir PSD dentro do workspace -->
+    <input type="file" id="replaceWebInput" class="file-input" accept=".psd,.psb" onchange="handleReplaceDeviceFile('web', event)">
+    <input type="file" id="replaceMobileInput" class="file-input" accept=".psd,.psb" onchange="handleReplaceDeviceFile('mobile', event)">
 
     <!-- Workspace (Inicialmente oculto) -->
     <div id="workspaceSection" style="display: none;">
       
-      <!-- Metadata Card -->
-      <section class="psd-meta-card">
-        <div class="meta-file-info">
-          <div>
-            <div class="meta-file-name" id="metaFileName">arquivo.psd</div>
-            <div class="meta-tags">
-              <span class="badge badge-blue" id="metaDimensions">0 × 0 px</span>
-              <span class="badge badge-green" id="metaColorMode">RGB 8-bit</span>
-              <span class="badge badge-purple" id="metaLayerCount">0 camadas</span>
+      <!-- Dual PSD Metadata Bar -->
+      <section class="psd-meta-card" style="flex-wrap: wrap; gap: 1rem;">
+        <div style="display: flex; flex-wrap: wrap; gap: 1rem; flex: 1; min-width: 280px;">
+          <!-- Card Web -->
+          <div id="metaCardWeb" onclick="switchActiveDevice('web')" style="flex: 1; min-width: 240px; padding: 0.65rem 0.9rem; border-radius: var(--radius-sm); border: 1px solid var(--primary-light); background: rgba(56, 189, 248, 0.08); cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem;">
+            <div style="min-width: 0;">
+              <div style="font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; color: #38bdf8; font-weight: 600;">🖥️ PSD Web (Desktop)</div>
+              <div class="meta-file-name" id="metaWebFileName" style="font-size: 0.95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Não enviado</div>
+              <div class="meta-tags" style="margin-top: 4px;">
+                <span class="badge badge-blue" id="metaWebDimensions">—</span>
+                <span class="badge badge-green" id="metaWebSelected">0 selecionadas</span>
+              </div>
             </div>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); document.getElementById('replaceWebInput').click()" id="btnReplaceWeb">
+              Trocar
+            </button>
+          </div>
+
+          <!-- Card Mobile -->
+          <div id="metaCardMobile" onclick="switchActiveDevice('mobile')" style="flex: 1; min-width: 240px; padding: 0.65rem 0.9rem; border-radius: var(--radius-sm); border: 1px solid var(--border-color); background: rgba(15, 23, 42, 0.5); cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 0.75rem;">
+            <div style="min-width: 0;">
+              <div style="font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; color: #c084fc; font-weight: 600;">📱 PSD Mobile (Celular)</div>
+              <div class="meta-file-name" id="metaMobileFileName" style="font-size: 0.95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Não enviado</div>
+              <div class="meta-tags" style="margin-top: 4px;">
+                <span class="badge badge-purple" id="metaMobileDimensions">—</span>
+                <span class="badge badge-green" id="metaMobileSelected">0 selecionadas</span>
+              </div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="event.stopPropagation(); document.getElementById('replaceMobileInput').click()" id="btnReplaceMobile">
+              + Enviar
+            </button>
           </div>
         </div>
 
-        <div style="display: flex; gap: 0.75rem; align-items: center;">
-          <button class="btn btn-outline-primary btn-sm" onclick="switchTab('html')">
-            🌐 Visualizar Render HTML
+        <div style="display: flex; gap: 0.6rem; align-items: center;">
+          <button class="btn btn-primary btn-sm" onclick="switchTab('html')">
+            🌐 Gerar HTML Web &amp; Mobile
           </button>
           <button class="btn btn-outline-primary btn-sm" onclick="downloadCompositeImage()">
             🖼️ Baixar Composto
@@ -743,7 +788,7 @@
           📑 Camadas (<span id="visibleLayerCount">0</span>)
         </button>
         <button class="tab-btn" id="tabHtmlBtn" onclick="switchTab('html')">
-          🌐 Render HTML (Reconstrução)
+          🌐 Render HTML (Web &amp; Mobile)
         </button>
         <button class="tab-btn" id="tabCompositeBtn" onclick="switchTab('composite')">
           👁️ Imagem Completa (Renderizada)
@@ -752,6 +797,20 @@
 
       <!-- Panel: Camadas -->
       <div id="tabLayersContent">
+        <!-- Seletor de PSD Ativo (Web vs Mobile) -->
+        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.9rem; padding: 0.6rem 1rem; background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius-md);">
+          <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
+            <span style="font-size: 0.85rem; color: var(--text-muted); font-weight: 500;">Selecionando camadas de:</span>
+            <button class="btn btn-sm btn-primary" id="btnDeviceTabWeb" onclick="switchActiveDevice('web')">
+              🖥️ PSD Web (<span id="deviceTabWebCount">0</span>)
+            </button>
+            <button class="btn btn-sm btn-secondary" id="btnDeviceTabMobile" onclick="switchActiveDevice('mobile')">
+              📱 PSD Mobile (<span id="deviceTabMobileCount">0</span>)
+            </button>
+          </div>
+          <span style="font-size: 0.78rem; color: var(--text-muted);">Escolha as peças desejadas em cada PSD e depois exporte o HTML combinado.</span>
+        </div>
+
         <!-- Controls & Filter Toolbar -->
         <section class="controls-panel">
           <div class="controls-row">
@@ -819,14 +878,14 @@
             </div>
 
             <div style="margin-left: auto; display: flex; gap: 0.75rem; flex-wrap: wrap;">
-              <button class="btn btn-secondary" onclick="exportHtmlZip()" title="Gera index.html + style.css + pasta images/">
+              <button class="btn btn-secondary" onclick="exportHtmlZip()" title="Gera index.html (Web + Mobile) + pasta images/">
                 🌐 Exportar HTML (.ZIP)
               </button>
               <button class="btn btn-secondary" onclick="openFolderExportModal()">
-                📁 Salvar em Pasta Local
+                📁 Salvar Imagens em Pasta
               </button>
               <button class="btn btn-primary" id="btnExportZip" onclick="exportZipSelected()">
-                📦 Baixar Selecionadas (.ZIP) [<span id="selectedCountBadge">0</span>]
+                📦 Baixar Imagens (.ZIP) [<span id="selectedCountBadge">0</span>]
               </button>
             </div>
           </div>
@@ -838,62 +897,79 @@
         </section>
       </div>
 
-      <!-- Panel: Render HTML (Reconstrução) -->
+      <!-- Panel: Render HTML (Reconstrução Web & Mobile) -->
       <div id="tabHtmlContent" style="display: none;">
-        <div class="html-render-header" style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 1rem 1.25rem; margin-bottom: 1.25rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem;">
-          <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
-            <span style="font-weight: 600; font-size: 0.95rem;">🌐 Reconstrução HTML do PSD</span>
-            <span class="badge badge-green" id="htmlLayersCountBadge">0 peças</span>
-            <span class="badge badge-blue" id="htmlCanvasSizeBadge">0 × 0 px</span>
-            
-            <label style="font-size: 0.825rem; color: var(--text-muted); display: flex; align-items: center; gap: 6px; margin-left: 6px;">
-              <span>Enquadramento:</span>
-              <select id="htmlFitMode" onchange="refreshHtmlPreview()" style="padding: 0.3rem 0.6rem; font-size: 0.8rem; background: var(--bg-surface); border: 1px solid var(--border-color); color: #fff; border-radius: 4px;">
-                <option value="false" selected>📐 Canvas do PSD (Tamanho e Posições Originais)</option>
-                <option value="true">✂️ Ajustado às Peças Selecionadas (Recorte)</option>
-              </select>
-            </label>
+        <div class="html-render-header" style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 1rem 1.25rem; margin-bottom: 1.25rem; display: flex; flex-direction: column; gap: 0.9rem;">
+          <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem;">
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <span style="font-weight: 600; font-size: 0.95rem;">🌐 HTML Combinado Web &amp; Mobile</span>
+              <span class="badge badge-blue" id="htmlWebSummaryBadge">🖥️ Web: 0 peças</span>
+              <span class="badge badge-purple" id="htmlMobileSummaryBadge">📱 Mobile: não enviado</span>
+            </div>
 
-            <label style="font-size: 0.825rem; color: var(--text-muted); display: flex; align-items: center; gap: 6px;">
-              <span>Modo Mobile:</span>
-              <select id="htmlMobileMode" onchange="refreshHtmlPreview()" style="padding: 0.3rem 0.6rem; font-size: 0.8rem; background: var(--bg-surface); border: 1px solid var(--border-color); color: #fff; border-radius: 4px;">
-                <option value="proportional" selected>📐 Proporcional ao PSD (Fiel 1:1 com Escala)</option>
-                <option value="stack">📱 Empilhamento Adaptativo (Stack)</option>
-              </select>
-            </label>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <button class="btn btn-secondary btn-sm" onclick="refreshHtmlPreview()" title="Recarrega o preview com a seleção atual">
+                🔄 Atualizar Render
+              </button>
+              <button class="btn btn-secondary btn-sm" onclick="openCodeModal()" title="Exibir e copiar o HTML completo gerado">
+                📋 Ver / Copiar HTML
+              </button>
+              <button class="btn btn-secondary btn-sm" onclick="openFolderHtmlExportModal()">
+                📁 Salvar em Pasta Local
+              </button>
+              <button class="btn btn-secondary btn-sm" onclick="exportHtmlSingle()">
+                📄 Baixar .HTML
+              </button>
+              <button class="btn btn-primary btn-sm" onclick="exportHtmlZip()">
+                📦 Baixar Pacote (.ZIP)
+              </button>
+            </div>
           </div>
 
-          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <button class="btn btn-secondary btn-sm" onclick="refreshHtmlPreview()" title="Recarrega o HTML com a seleção atual de camadas">
-              🔄 Atualizar Render
-            </button>
-            <button class="btn btn-secondary btn-sm" onclick="openCodeModal()" title="Exibir e copiar código HTML e CSS gerado">
-              📋 Ver Código HTML/CSS
-            </button>
-            <button class="btn btn-secondary btn-sm" onclick="openFolderHtmlExportModal()">
-              📁 Salvar em Pasta Local
-            </button>
-            <button class="btn btn-secondary btn-sm" onclick="exportHtmlSingle()">
-              📄 Baixar .HTML Único (Base64)
-            </button>
-            <button class="btn btn-primary btn-sm" onclick="exportHtmlZip()">
-              📦 Baixar Pacote HTML (.ZIP)
-            </button>
+          <!-- Configurações de exportação do componente -->
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0.75rem; padding-top: 0.75rem; border-top: 1px solid rgba(255,255,255,0.06);">
+            <label style="font-size: 0.78rem; color: var(--text-muted); display: flex; flex-direction: column; gap: 4px;">
+              <span>Prefixo do Componente / Imagens (ex: barcos):</span>
+              <input type="text" id="htmlSlugInput" placeholder="ex: barcos" style="padding: 0.38rem 0.6rem; font-size: 0.82rem; background: var(--bg-surface); border: 1px solid var(--border-color); color: #fff; border-radius: 4px;">
+            </label>
+
+            <label style="font-size: 0.78rem; color: var(--text-muted); display: flex; flex-direction: column; gap: 4px;">
+              <span>URL Base das Imagens (opcional — ex: WordPress):</span>
+              <input type="text" id="htmlBaseUrlInput" placeholder="images (ou https://site.com/wp-content/uploads/2026/12)" style="padding: 0.38rem 0.6rem; font-size: 0.82rem; background: var(--bg-surface); border: 1px solid var(--border-color); color: #fff; border-radius: 4px;">
+            </label>
+
+            <label style="font-size: 0.78rem; color: var(--text-muted); display: flex; flex-direction: column; gap: 4px;">
+              <span>Enquadramento do Artboard:</span>
+              <select id="htmlFitMode" onchange="refreshHtmlPreview()" style="padding: 0.38rem 0.6rem; font-size: 0.82rem; background: var(--bg-surface); border: 1px solid var(--border-color); color: #fff; border-radius: 4px;">
+                <option value="false" selected>📐 Canvas Original do PSD (1:1)</option>
+                <option value="true">✂️ Ajustado às Peças Selecionadas</option>
+              </select>
+            </label>
           </div>
         </div>
 
         <!-- Layout dividido: Peças Renderizáveis (Esquerda) e Preview Responsivo (Direita) -->
-        <div style="display: grid; grid-template-columns: 310px 1fr; gap: 16px; align-items: start;">
+        <div style="display: grid; grid-template-columns: 320px 1fr; gap: 16px; align-items: start;">
           
-          <!-- Coluna 1: Lista e Seleção de Peças Renderizáveis -->
+          <!-- Coluna 1: Lista e Seleção de Peças Renderizáveis (Web e Mobile) -->
           <aside style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 1rem; display: flex; flex-direction: column; gap: 10px;">
             <div style="display: flex; align-items: center; justify-content: space-between;">
-              <span style="font-weight: 600; font-size: 0.9rem; color: #fff;">🧩 Peças no Render</span>
+              <span style="font-weight: 600; font-size: 0.9rem; color: #fff;">🧩 Peças no HTML</span>
               <span class="badge badge-green" id="renderableListCountBadge">0 ativas</span>
+            </div>
+
+            <!-- Alternador Web / Mobile na Sidebar -->
+            <div style="display: flex; gap: 6px;">
+              <button class="btn btn-sm btn-primary" id="btnSidebarWeb" style="flex: 1; font-size: 0.76rem;" onclick="switchActiveDevice('web')">
+                🖥️ Web (<span id="sidebarWebCount">0</span>)
+              </button>
+              <button class="btn btn-sm btn-secondary" id="btnSidebarMobile" style="flex: 1; font-size: 0.76rem;" onclick="switchActiveDevice('mobile')">
+                📱 Mobile (<span id="sidebarMobileCount">0</span>)
+              </button>
             </div>
             
             <p style="font-size: 0.75rem; color: var(--text-muted); margin: 0;">
-              Marque ou desmarque para definir exatamente quais peças participam do HTML:
+              Marque apenas as camadas que devem entrar no HTML:
             </p>
 
             <div style="display: flex; gap: 4px;">
@@ -902,7 +978,7 @@
               <button class="btn btn-secondary btn-sm" style="flex: 1; padding: 4px 6px; font-size: 0.72rem;" onclick="setRenderableOnlyVisible()">Visíveis</button>
             </div>
 
-            <div id="renderablePiecesList" style="max-height: 580px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px;">
+            <div id="renderablePiecesList" style="max-height: 560px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 2px;">
               <!-- Injetado dinamicamente via JS -->
             </div>
           </aside>
@@ -911,7 +987,7 @@
           <div style="display: flex; flex-direction: column; min-width: 0;">
             <!-- Barra de Simulação de Viewport (Web vs Mobile) -->
             <div style="background: rgba(30, 41, 59, 0.7); border: 1px solid var(--border-color); border-bottom: none; border-radius: var(--radius-md) var(--radius-md) 0 0; padding: 0.6rem 1rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
-              <div style="display: flex; align-items: center; gap: 8px;">
+              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                 <span style="font-size: 0.8rem; font-weight: 500; color: var(--text-muted);">Simulador de Tela:</span>
                 <button class="btn btn-sm btn-outline-primary device-sim-btn" id="btnSimDesktop" onclick="setSimulatedViewport('100%', this)">
                   🖥️ Web (100%)
@@ -932,8 +1008,8 @@
             </div>
 
             <!-- Frame da página HTML renderizada -->
-            <div id="iframeContainerWrapper" style="background: #090d16; border: 1px solid var(--border-color); border-radius: 0 0 var(--radius-md) var(--radius-md); overflow: hidden; box-shadow: var(--shadow-lg); min-height: 550px; display: flex; flex-direction: column; width: 100%; transition: max-width 0.3s ease; margin: 0 auto;">
-              <iframe id="htmlPreviewFrame" style="width: 100%; height: 650px; border: none; background: #0f172a;" src="about:blank"></iframe>
+            <div id="iframeContainerWrapper" class="checkerboard" style="border: 1px solid var(--border-color); border-radius: 0 0 var(--radius-md) var(--radius-md); overflow: hidden; box-shadow: var(--shadow-lg); min-height: 550px; display: flex; flex-direction: column; width: 100%; transition: max-width 0.3s ease; margin: 0 auto;">
+              <iframe id="htmlPreviewFrame" style="width: 100%; height: 650px; border: none; background: transparent;" src="about:blank"></iframe>
             </div>
           </div>
 
@@ -942,6 +1018,10 @@
 
       <!-- Panel: Imagem Completa (Composite) -->
       <div id="tabCompositeContent" style="display: none;">
+        <div style="display: flex; gap: 0.6rem; justify-content: center; margin-bottom: 1rem;">
+          <button class="btn btn-sm btn-primary" id="btnCompWeb" onclick="switchActiveDevice('web')">🖥️ Composto Web</button>
+          <button class="btn btn-sm btn-secondary" id="btnCompMobile" onclick="switchActiveDevice('mobile')">📱 Composto Mobile</button>
+        </div>
         <div class="composite-view">
           <div class="composite-display checkerboard">
             <img id="compositeFullImage" class="composite-img" alt="Imagem Composta do PSD" src="">
@@ -976,14 +1056,14 @@
   <!-- Modal para Salvar HTML em Pasta Local -->
   <div class="modal-overlay" id="folderHtmlModal">
     <div class="modal">
-      <h3 class="modal-title">Salvar Pacote HTML em Pasta Local</h3>
+      <h3 class="modal-title">Salvar HTML Web &amp; Mobile em Pasta Local</h3>
       <div class="modal-body">
-        <p>Informe o caminho da pasta no computador para salvar o <code>index.html</code>, <code>style.css</code> e a pasta <code>images/</code>:</p>
+        <p>Informe o caminho da pasta no computador para salvar o <code>index.html</code> (Web + Mobile) e a pasta <code>images/</code>:</p>
         <input type="text" id="localFolderHtmlPath" placeholder="Ex: C:\Sites\MeuBanner" style="width: 100%;">
         <label style="display: flex; align-items: center; gap: 8px; font-size: 0.85rem; cursor: pointer; margin-top: 4px;">
           <input type="checkbox" id="checkEmbedBase64Local"> Incorporar imagens em Base64 (arquivo único index.html sem pasta de imagens)
         </label>
-        <small style="color: var(--text-muted);">Os arquivos serão gravados prontos para abertura imediata no navegador.</small>
+        <small style="color: var(--text-muted);">Caso tenha preenchido uma URL Base de imagens, o HTML apontará para essa URL e as imagens ainda serão salvas na pasta <code>images/</code> prontas para upload.</small>
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" onclick="closeFolderHtmlExportModal()">Cancelar</button>
@@ -1021,125 +1101,320 @@
   <div class="toast-container" id="toastContainer"></div>
 
   <script>
-    // Estado da Aplicação
-    let currentSessionId = null;
-    let psdData = null;
-    let layers = [];
-    let selectedIndices = new Set();
+    // ==========================================
+    // ESTADO DA APLICAÇÃO (DUAL PSD: WEB + MOBILE)
+    // ==========================================
+    const psdState = {
+      web: { sessionId: null, info: null, layers: [], selected: new Set() },
+      mobile: { sessionId: null, info: null, layers: [], selected: new Set() }
+    };
+    const pendingFiles = { web: null, mobile: null };
+    let activeDevice = 'web'; // 'web' | 'mobile'
     let currentTab = 'layers';
-    let layerConfigs = {};
+    let currentSimulatedWidth = '100%';
+    let htmlCodeCache = { html: '', css: '' };
+    let currentCodeTab = 'html';
 
-    // Drag and Drop
-    const dropzone = document.getElementById('dropzone');
+    function getActiveState() {
+      return psdState[activeDevice];
+    }
 
-    ['dragenter', 'dragover'].forEach(eventName => {
-      dropzone.addEventListener(eventName, (e) => {
-        e.preventDefault();
-        dropzone.classList.add('dragover');
+    function hasAnyPsdLoaded() {
+      return Boolean(psdState.web.sessionId || psdState.mobile.sessionId);
+    }
+
+    function getPrimaryFilenameBase() {
+      const info = psdState.web.info || psdState.mobile.info;
+      return info ? info.filename.replace(/\.[^/.]+$/, '') : 'banner';
+    }
+
+    function suggestSlugFromFilename(filename) {
+      if (!filename) return '';
+      const base = filename.replace(/\.[^/.]+$/, '');
+      const ascii = base.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      return ascii.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+    }
+
+    // ==========================================
+    // DRAG & DROP E SELEÇÃO INICIAL (WEB + MOBILE)
+    // ==========================================
+    function setupDualDropzone(device, dropzoneId) {
+      const dz = document.getElementById(dropzoneId);
+      if (!dz) return;
+
+      ['dragenter', 'dragover'].forEach(ev => {
+        dz.addEventListener(ev, (e) => {
+          e.preventDefault();
+          dz.classList.add('dragover');
+        });
       });
-    });
 
-    ['dragleave', 'drop'].forEach(eventName => {
-      dropzone.addEventListener(eventName, (e) => {
-        e.preventDefault();
-        dropzone.classList.remove('dragover');
+      ['dragleave', 'drop'].forEach(ev => {
+        dz.addEventListener(ev, (e) => {
+          e.preventDefault();
+          dz.classList.remove('dragover');
+        });
       });
-    });
 
-    dropzone.addEventListener('drop', (e) => {
-      if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-        uploadFile(e.dataTransfer.files[0]);
-      }
-    });
+      dz.addEventListener('drop', (e) => {
+        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          setPendingDeviceFile(device, e.dataTransfer.files[0]);
+        }
+      });
+    }
 
-    function handleFileSelected(event) {
+    setupDualDropzone('web', 'dropzoneWeb');
+    setupDualDropzone('mobile', 'dropzoneMobile');
+
+    function handleDualFileSelected(device, event) {
       if (event.target.files && event.target.files.length > 0) {
-        uploadFile(event.target.files[0]);
+        setPendingDeviceFile(device, event.target.files[0]);
       }
     }
 
-    // Gerenciador de formato (mostra slider de qualidade se JPG/WEBP)
-    document.getElementById('exportFormat').addEventListener('change', (e) => {
-      const val = e.target.value;
-      const qw = document.getElementById('qualityWrapper');
-      qw.style.display = (val === 'JPG' || val === 'WEBP') ? 'flex' : 'none';
-    });
-
-    // Upload & Parsing
-    async function uploadFile(file) {
+    function setPendingDeviceFile(device, file) {
       if (!file.name.toLowerCase().endsWith('.psd') && !file.name.toLowerCase().endsWith('.psb')) {
         showToast('Por favor, selecione um arquivo válido .PSD ou .PSB', 'error');
         return;
       }
 
-      showToast(`Carregando e processando "${file.name}"...`, 'info');
+      pendingFiles[device] = file;
+      const statusEl = document.getElementById(device === 'web' ? 'pendingWebStatus' : 'pendingMobileStatus');
+      const dz = document.getElementById(device === 'web' ? 'dropzoneWeb' : 'dropzoneMobile');
+      if (statusEl) {
+        statusEl.innerHTML = `<strong style="color:#4ade80;">✓ ${escapeHtml(file.name)}</strong> (${(file.size / (1024 * 1024)).toFixed(2)} MB)`;
+      }
+      if (dz) {
+        dz.style.borderColor = '#4ade80';
+        dz.style.background = 'rgba(34, 197, 94, 0.06)';
+      }
+
+      updateDualUploadControls();
+    }
+
+    function updateDualUploadControls() {
+      const btn = document.getElementById('btnStartDualUpload');
+      const hint = document.getElementById('dualUploadHint');
+      const hasW = Boolean(pendingFiles.web);
+      const hasM = Boolean(pendingFiles.mobile);
+
+      btn.disabled = !(hasW || hasM);
+      if (hasW && hasM) {
+        hint.innerHTML = '<span style="color:#4ade80;">✓ PSD Web e PSD Mobile selecionados! Clique acima para carregar ambos.</span>';
+      } else if (hasW) {
+        hint.textContent = 'PSD Web selecionado. Selecione também o PSD Mobile (recomendado) ou clique para carregar agora e enviar o Mobile depois.';
+      } else if (hasM) {
+        hint.textContent = 'PSD Mobile selecionado. Selecione também o PSD Web (recomendado) ou clique para carregar agora e enviar o Web depois.';
+      } else {
+        hint.textContent = 'Selecione os arquivos PSD da Web e do Celular para continuar.';
+      }
+    }
+
+    async function uploadPsdForDevice(device, file) {
+      if (!file.name.toLowerCase().endsWith('.psd') && !file.name.toLowerCase().endsWith('.psb')) {
+        throw new Error('Formato inválido. Envie arquivos .PSD ou .PSB.');
+      }
+
       const formData = new FormData();
       formData.append('file', file);
 
-      try {
-        const resp = await fetch('/api/upload', {
-          method: 'POST',
-          body: formData
-        });
+      const resp = await fetch('/api/upload', {
+        method: 'POST',
+        body: formData
+      });
 
-        const data = await resp.json();
-        if (!resp.ok) {
-          throw new Error(data.error || 'Erro ao processar PSD');
+      const data = await resp.json();
+      if (!resp.ok) {
+        throw new Error(data.error || `Erro ao processar PSD (${device})`);
+      }
+
+      const st = psdState[device];
+      st.sessionId = data.session_id;
+      st.info = data.info;
+      st.layers = data.layers;
+      st.selected = new Set();
+
+      // Seleciona por padrão camadas visíveis com pixels conforme o PSD original
+      st.layers.forEach(l => {
+        if (l.has_pixels && !l.is_group && l.visible) {
+          st.selected.add(l.index);
+        }
+      });
+
+      // Preenche sugestão de slug se ainda estiver vazio
+      const slugInput = document.getElementById('htmlSlugInput');
+      if (slugInput && !slugInput.value.trim() && (device === 'web' || !psdState.web.sessionId)) {
+        slugInput.value = suggestSlugFromFilename(file.name);
+      }
+
+      return data;
+    }
+
+    async function processDualUpload() {
+      const btn = document.getElementById('btnStartDualUpload');
+      const originalHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner"></span> Processando PSDs...';
+
+      try {
+        const tasks = [];
+        if (pendingFiles.web) {
+          showToast(`Processando PSD Web "${pendingFiles.web.name}"...`, 'info');
+          tasks.push(uploadPsdForDevice('web', pendingFiles.web));
+        }
+        if (pendingFiles.mobile) {
+          showToast(`Processando PSD Mobile "${pendingFiles.mobile.name}"...`, 'info');
+          tasks.push(uploadPsdForDevice('mobile', pendingFiles.mobile));
         }
 
-        currentSessionId = data.session_id;
-        psdData = data.info;
-        layers = data.layers;
+        await Promise.all(tasks);
 
-        // Seleciona por padrão as camadas ativas e visíveis conforme o PSD original
-        selectedIndices.clear();
-        layers.forEach(l => {
-          if (l.has_pixels && !l.is_group && l.visible) {
-            selectedIndices.add(l.index);
-          }
-        });
-
+        activeDevice = psdState.web.sessionId ? 'web' : 'mobile';
         renderWorkspace();
-        showToast(`PSD "${file.name}" carregado com sucesso!`, 'success');
+        showToast('PSDs carregados com sucesso!', 'success');
+      } catch (err) {
+        console.error(err);
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = originalHtml;
+      }
+    }
+
+    async function handleReplaceDeviceFile(device, event) {
+      const file = event.target.files && event.target.files[0];
+      event.target.value = '';
+      if (!file) return;
+
+      const label = device === 'web' ? 'Web' : 'Mobile';
+      showToast(`Carregando PSD ${label} "${file.name}"...`, 'info');
+      try {
+        await uploadPsdForDevice(device, file);
+        activeDevice = device;
+        renderWorkspace();
+        if (currentTab === 'html') {
+          loadHtmlPreview();
+        }
+        showToast(`PSD ${label} "${file.name}" atualizado com sucesso!`, 'success');
       } catch (err) {
         console.error(err);
         showToast(err.message, 'error');
       }
     }
 
+    // Gerenciador de formato (mostra qualidade se JPG/WEBP)
+    document.getElementById('exportFormat').addEventListener('change', (e) => {
+      const val = e.target.value;
+      const qw = document.getElementById('qualityWrapper');
+      qw.style.display = (val === 'JPG' || val === 'WEBP') ? 'flex' : 'none';
+    });
+
+    // ==========================================
+    // WORKSPACE E NAVEGAÇÃO ENTRE PSD WEB / MOBILE
+    // ==========================================
     function renderWorkspace() {
       document.getElementById('uploadSection').style.display = 'none';
       document.getElementById('workspaceSection').style.display = 'block';
       document.getElementById('btnNewFile').style.display = 'inline-flex';
 
-      // Metadados
-      document.getElementById('metaFileName').textContent = psdData.filename;
-      document.getElementById('metaDimensions').textContent = `${psdData.width} × ${psdData.height} px`;
-      document.getElementById('metaColorMode').textContent = `${psdData.color_mode} (${psdData.depth}-bit)`;
-      document.getElementById('metaLayerCount').textContent = `${psdData.total_layers} camadas`;
-
-      // Atualiza imagem de composite
-      document.getElementById('compositeFullImage').src = `/api/preview/${currentSessionId}?t=${Date.now()}`;
-
+      updateDualMetadataCards();
+      updateDeviceButtonsUI();
+      updateCompositePreview();
       renderPiecesSidebar();
       applyFilters();
       updateSelectedCount();
     }
 
+    function updateDualMetadataCards() {
+      const w = psdState.web;
+      const m = psdState.mobile;
+
+      document.getElementById('metaWebFileName').textContent = w.info ? w.info.filename : 'Não enviado';
+      document.getElementById('metaWebDimensions').textContent = w.info ? `${w.info.width} × ${w.info.height} px` : '—';
+      document.getElementById('metaWebSelected').textContent = w.info ? `${w.selected.size} selecionadas` : 'Não carregado';
+      document.getElementById('btnReplaceWeb').textContent = w.info ? 'Trocar' : '+ Enviar';
+
+      document.getElementById('metaMobileFileName').textContent = m.info ? m.info.filename : 'Não enviado';
+      document.getElementById('metaMobileDimensions').textContent = m.info ? `${m.info.width} × ${m.info.height} px` : '—';
+      document.getElementById('metaMobileSelected').textContent = m.info ? `${m.selected.size} selecionadas` : 'Não carregado';
+      document.getElementById('btnReplaceMobile').textContent = m.info ? 'Trocar' : '+ Enviar';
+
+      // Destaque do card ativo
+      const cardW = document.getElementById('metaCardWeb');
+      const cardM = document.getElementById('metaCardMobile');
+      if (activeDevice === 'web') {
+        cardW.style.borderColor = '#38bdf8';
+        cardW.style.background = 'rgba(56, 189, 248, 0.1)';
+        cardM.style.borderColor = 'var(--border-color)';
+        cardM.style.background = 'rgba(15, 23, 42, 0.5)';
+      } else {
+        cardM.style.borderColor = '#c084fc';
+        cardM.style.background = 'rgba(168, 85, 247, 0.1)';
+        cardW.style.borderColor = 'var(--border-color)';
+        cardW.style.background = 'rgba(15, 23, 42, 0.5)';
+      }
+    }
+
+    function updateDeviceButtonsUI() {
+      const isWeb = activeDevice === 'web';
+      const pairs = [
+        ['btnDeviceTabWeb', 'btnDeviceTabMobile'],
+        ['btnSidebarWeb', 'btnSidebarMobile'],
+        ['btnCompWeb', 'btnCompMobile']
+      ];
+      pairs.forEach(([wId, mId]) => {
+        const wBtn = document.getElementById(wId);
+        const mBtn = document.getElementById(mId);
+        if (wBtn) wBtn.className = `btn btn-sm ${isWeb ? 'btn-primary' : 'btn-secondary'}`;
+        if (mBtn) mBtn.className = `btn btn-sm ${!isWeb ? 'btn-primary' : 'btn-secondary'}`;
+      });
+    }
+
+    function updateCompositePreview() {
+      const st = getActiveState();
+      const img = document.getElementById('compositeFullImage');
+      if (!img) return;
+      if (st.sessionId) {
+        img.style.display = 'block';
+        img.src = `/api/preview/${st.sessionId}?t=${Date.now()}`;
+      } else {
+        img.style.display = 'none';
+        img.src = '';
+      }
+    }
+
+    function switchActiveDevice(device) {
+      activeDevice = device;
+      updateDualMetadataCards();
+      updateDeviceButtonsUI();
+      updateCompositePreview();
+      applyFilters();
+      renderPiecesSidebar();
+      updateSelectedCount();
+    }
+
     function resetWorkspace() {
-      currentSessionId = null;
-      psdData = null;
-      layers = [];
-      selectedIndices.clear();
-      layerConfigs = {};
+      psdState.web = { sessionId: null, info: null, layers: [], selected: new Set() };
+      psdState.mobile = { sessionId: null, info: null, layers: [], selected: new Set() };
+      pendingFiles.web = null;
+      pendingFiles.mobile = null;
+      activeDevice = 'web';
 
       document.getElementById('uploadSection').style.display = 'block';
       document.getElementById('workspaceSection').style.display = 'none';
       document.getElementById('btnNewFile').style.display = 'none';
-      document.getElementById('fileInput').value = '';
+      document.getElementById('fileInputWeb').value = '';
+      document.getElementById('fileInputMobile').value = '';
+      document.getElementById('htmlSlugInput').value = '';
+      document.getElementById('pendingWebStatus').textContent = 'Arraste o PSD de computador ou clique para selecionar';
+      document.getElementById('pendingMobileStatus').textContent = 'Arraste o PSD de celular ou clique para selecionar';
+      document.getElementById('dropzoneWeb').style.borderColor = '';
+      document.getElementById('dropzoneWeb').style.background = '';
+      document.getElementById('dropzoneMobile').style.borderColor = '';
+      document.getElementById('dropzoneMobile').style.background = '';
+      updateDualUploadControls();
     }
 
-    // Alternância de Abas
     function switchTab(tab) {
       currentTab = tab;
       const tabLayersBtn = document.getElementById('tabLayersBtn');
@@ -1150,7 +1425,6 @@
       const tabHtmlContent = document.getElementById('tabHtmlContent');
       const tabCompositeContent = document.getElementById('tabCompositeContent');
 
-      // Reset active states
       tabLayersBtn.classList.remove('active');
       tabHtmlBtn.classList.remove('active');
       tabCompositeBtn.classList.remove('active');
@@ -1162,6 +1436,7 @@
       if (tab === 'layers') {
         tabLayersBtn.classList.add('active');
         tabLayersContent.style.display = 'block';
+        applyFilters();
       } else if (tab === 'html') {
         tabHtmlBtn.classList.add('active');
         tabHtmlContent.style.display = 'block';
@@ -1170,19 +1445,38 @@
       } else if (tab === 'composite') {
         tabCompositeBtn.classList.add('active');
         tabCompositeContent.style.display = 'block';
+        updateCompositePreview();
       }
     }
 
-    // Filtros e Renderização da Grade de Camadas
+    // ==========================================
+    // FILTROS E GRADE DE CAMADAS (DISPOSITIVO ATIVO)
+    // ==========================================
     function applyFilters() {
+      const st = getActiveState();
+      const container = document.getElementById('layersGrid');
+
+      if (!st.sessionId) {
+        document.getElementById('visibleLayerCount').textContent = '0';
+        const label = activeDevice === 'web' ? 'Web (Desktop)' : 'Mobile (Celular)';
+        const inputId = activeDevice === 'web' ? 'replaceWebInput' : 'replaceMobileInput';
+        container.innerHTML = `
+          <div class="empty-state" style="grid-column: 1 / -1;">
+            <p style="margin-bottom: 1rem;">Nenhum PSD <strong>${label}</strong> foi carregado ainda.</p>
+            <button class="btn btn-primary" onclick="document.getElementById('${inputId}').click()">
+              📂 Selecionar PSD ${label}
+            </button>
+          </div>
+        `;
+        return;
+      }
+
       const searchTerm = document.getElementById('searchInput').value.toLowerCase().trim();
       const typeFilter = document.getElementById('typeFilter').value;
       const onlyVisible = document.getElementById('onlyVisibleCheckbox').checked;
 
-      const filtered = layers.filter(layer => {
-        if (searchTerm && !layer.name.toLowerCase().includes(searchTerm)) {
-          return false;
-        }
+      const filtered = st.layers.filter(layer => {
+        if (searchTerm && !layer.name.toLowerCase().includes(searchTerm)) return false;
         if (typeFilter !== 'all') {
           if (typeFilter === 'pixel' && layer.kind !== 'pixel') return false;
           if (typeFilter === 'type' && layer.kind !== 'type') return false;
@@ -1190,13 +1484,10 @@
           if (typeFilter === 'group' && !layer.is_group) return false;
           if (typeFilter === 'shape' && layer.kind !== 'shape') return false;
         }
-        if (onlyVisible && !layer.visible) {
-          return false;
-        }
+        if (onlyVisible && !layer.visible) return false;
         return true;
       });
 
-      // Ordenação das camadas
       const sortOrder = document.getElementById('sortFilter')?.value || 'psd_top';
       if (sortOrder === 'psd_top') {
         filtered.sort((a, b) => b.index - a.index);
@@ -1207,10 +1498,10 @@
       }
 
       document.getElementById('visibleLayerCount').textContent = filtered.length;
-      renderLayersGrid(filtered);
+      renderLayersGrid(filtered, st);
     }
 
-    function renderLayersGrid(layersToRender) {
+    function renderLayersGrid(layersToRender, st) {
       const container = document.getElementById('layersGrid');
       container.innerHTML = '';
 
@@ -1224,7 +1515,7 @@
       }
 
       layersToRender.forEach(layer => {
-        const isSelected = selectedIndices.has(layer.index);
+        const isSelected = st.selected.has(layer.index);
         const card = document.createElement('div');
         card.className = `layer-card ${isSelected ? 'selected' : ''}`;
         card.id = `layer-card-${layer.index}`;
@@ -1255,7 +1546,7 @@
           </div>
 
           <div class="layer-thumb-container checkerboard" onclick="toggleSelectLayer(${layer.index})">
-            <img class="layer-thumb-img" src="/api/thumbnail/${currentSessionId}/${layer.index}" alt="${escapeHtml(layer.name)}" loading="lazy">
+            <img class="layer-thumb-img" src="/api/thumbnail/${st.sessionId}/${layer.index}" alt="${escapeHtml(layer.name)}" loading="lazy">
           </div>
 
           <div class="layer-card-body">
@@ -1275,41 +1566,6 @@
               ⬇️ Baixar
             </button>
           </div>
-
-          <!-- Configuração Web / Mobile individual da peça -->
-          <div style="padding: 0.5rem 0.75rem; background: rgba(15, 23, 42, 0.45); border-top: 1px solid rgba(255, 255, 255, 0.05); font-size: 0.72rem; display: flex; flex-direction: column; gap: 6px;">
-            <div style="display: flex; align-items: center; justify-content: space-between;">
-              <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; color: #fff; font-weight: 500;">
-                <input type="checkbox" id="render-toggle-${layer.index}" ${isSelected ? 'checked' : ''} onchange="toggleRenderablePiece(${layer.index}, this.checked, event)" style="width: 15px; height: 15px; accent-color: var(--primary);">
-                <span>🌐 Renderizar no HTML</span>
-              </label>
-              <span class="badge ${isSelected ? 'badge-green' : 'badge-gray'}" id="badge-render-${layer.index}">${isSelected ? 'Renderizável' : 'Ignorado'}</span>
-            </div>
-
-            <div style="display: flex; align-items: center; justify-content: space-between;">
-              <span style="color: var(--primary-light); font-weight: 500;">Exibir em:</span>
-              <select onchange="updateLayerConfig(${layer.index}, 'target', this.value)" style="padding: 2px 4px; font-size: 0.72rem; background: #0f172a; border: 1px solid var(--border-color); color: #fff; border-radius: 4px;">
-                <option value="all" ${(layerConfigs[layer.index]?.target || 'all') === 'all' ? 'selected' : ''}>🖥️+📱 Ambos</option>
-                <option value="desktop" ${layerConfigs[layer.index]?.target === 'desktop' ? 'selected' : ''}>🖥️ Apenas Web</option>
-                <option value="mobile" ${layerConfigs[layer.index]?.target === 'mobile' ? 'selected' : ''}>📱 Apenas Mobile</option>
-              </select>
-            </div>
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px;">
-              <select title="Comportamento no Mobile" onchange="updateLayerConfig(${layer.index}, 'mobile_behavior', this.value)" style="padding: 2px 4px; font-size: 0.72rem; background: #0f172a; border: 1px solid var(--border-color); color: #fff; border-radius: 4px;">
-                <option value="auto" ${(layerConfigs[layer.index]?.mobile_behavior || 'auto') === 'auto' ? 'selected' : ''}>Auto (Smart)</option>
-                <option value="stack" ${layerConfigs[layer.index]?.mobile_behavior === 'stack' ? 'selected' : ''}>Vertical (Stack)</option>
-                <option value="absolute" ${layerConfigs[layer.index]?.mobile_behavior === 'absolute' ? 'selected' : ''}>Absoluto</option>
-                <option value="bg" ${layerConfigs[layer.index]?.mobile_behavior === 'bg' ? 'selected' : ''}>Fundo (Cover)</option>
-                <option value="hide" ${layerConfigs[layer.index]?.mobile_behavior === 'hide' ? 'selected' : ''}>Ocultar Mobile</option>
-              </select>
-              <select title="Alinhamento no Mobile" onchange="updateLayerConfig(${layer.index}, 'mobile_align', this.value)" style="padding: 2px 4px; font-size: 0.72rem; background: #0f172a; border: 1px solid var(--border-color); color: #fff; border-radius: 4px;">
-                <option value="center" ${(layerConfigs[layer.index]?.mobile_align || 'center') === 'center' ? 'selected' : ''}>Centro</option>
-                <option value="full" ${layerConfigs[layer.index]?.mobile_align === 'full' ? 'selected' : ''}>Largura 100%</option>
-                <option value="left" ${layerConfigs[layer.index]?.mobile_align === 'left' ? 'selected' : ''}>Esquerda</option>
-                <option value="right" ${layerConfigs[layer.index]?.mobile_align === 'right' ? 'selected' : ''}>Direita</option>
-              </select>
-            </div>
-          </div>
         `;
 
         container.appendChild(card);
@@ -1318,53 +1574,38 @@
 
     function toggleSelectLayer(index, event) {
       if (event) event.stopPropagation();
-      const willBeSelected = !selectedIndices.has(index);
-      toggleRenderablePiece(index, willBeSelected);
+      const st = getActiveState();
+      toggleRenderablePiece(index, !st.selected.has(index));
     }
 
     function toggleRenderablePiece(index, isChecked, event) {
       if (event) event.stopPropagation();
+      const st = getActiveState();
+      if (!st.sessionId) return;
 
       if (isChecked) {
-        selectedIndices.add(index);
+        st.selected.add(index);
       } else {
-        selectedIndices.delete(index);
+        st.selected.delete(index);
       }
 
-      // Atualiza o item na sidebar de peças se presente
       const sidebarItem = document.getElementById(`sidebar-piece-${index}`);
       if (sidebarItem) {
         const cb = sidebarItem.querySelector('input[type="checkbox"]');
         if (cb) cb.checked = isChecked;
-        if (isChecked) {
-          sidebarItem.classList.add('active');
-        } else {
-          sidebarItem.classList.remove('active');
-        }
+        sidebarItem.classList.toggle('active', isChecked);
       }
 
-      // Atualiza o card da camada no grid se visível
       const card = document.getElementById(`layer-card-${index}`);
       if (card) {
         const topCb = card.querySelector('.layer-checkbox');
         if (topCb) topCb.checked = isChecked;
-        const renderCb = document.getElementById(`render-toggle-${index}`);
-        if (renderCb) renderCb.checked = isChecked;
-        const badgeRender = document.getElementById(`badge-render-${index}`);
-        if (badgeRender) {
-          badgeRender.className = isChecked ? 'badge badge-green' : 'badge badge-gray';
-          badgeRender.textContent = isChecked ? 'Renderizável' : 'Ignorado';
-        }
-        if (isChecked) {
-          card.classList.add('selected');
-        } else {
-          card.classList.remove('selected');
-        }
+        card.classList.toggle('selected', isChecked);
       }
 
       updateSelectedCount();
+      updateDualMetadataCards();
 
-      // Se a aba ativa for o Render HTML, recarrega o preview ao vivo
       if (currentTab === 'html') {
         loadHtmlPreview();
       }
@@ -1375,86 +1616,91 @@
       if (!container) return;
       container.innerHTML = '';
 
-      // Ordena conforme o Photoshop: da camada do topo para o fundo
-      const renderableLayers = layers
+      const st = getActiveState();
+      if (!st.sessionId) {
+        const label = activeDevice === 'web' ? 'Web (Desktop)' : 'Mobile (Celular)';
+        const inputId = activeDevice === 'web' ? 'replaceWebInput' : 'replaceMobileInput';
+        container.innerHTML = `
+          <div style="padding: 1.25rem 0.75rem; text-align: center; color: var(--text-muted); font-size: 0.8rem; display: flex; flex-direction: column; gap: 0.75rem; align-items: center;">
+            <span>PSD <strong>${label}</strong> ainda não foi enviado.</span>
+            <button class="btn btn-primary btn-sm" onclick="document.getElementById('${inputId}').click()">
+              📂 Enviar PSD ${label}
+            </button>
+          </div>
+        `;
+        return;
+      }
+
+      const renderableLayers = st.layers
         .filter(l => l.has_pixels && !l.is_group)
         .slice()
         .reverse();
 
       if (renderableLayers.length === 0) {
-        container.innerHTML = `<div style="padding: 1rem; text-align: center; color: var(--text-muted); font-size: 0.8rem;">Nenhuma peça disponível para renderização.</div>`;
+        container.innerHTML = `<div style="padding: 1rem; text-align: center; color: var(--text-muted); font-size: 0.8rem;">Nenhuma peça disponível neste PSD.</div>`;
         return;
       }
 
       renderableLayers.forEach(layer => {
-        const isSelected = selectedIndices.has(layer.index);
+        const isSelected = st.selected.has(layer.index);
         const row = document.createElement('div');
         row.className = `renderable-piece-item ${isSelected ? 'active' : ''}`;
         row.id = `sidebar-piece-${layer.index}`;
         row.onclick = (e) => {
-          if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
-          toggleRenderablePiece(layer.index, !selectedIndices.has(layer.index));
+          if (e.target.tagName === 'INPUT') return;
+          toggleRenderablePiece(layer.index, !st.selected.has(layer.index));
         };
 
-        const target = layerConfigs[layer.index]?.target || 'all';
-        const targetBadge = target === 'desktop' ? '🖥️ Web' : (target === 'mobile' ? '📱 Mobile' : '🖥️+📱');
         const psdStatusBadge = !layer.visible ? '<span title="Oculta no PSD original" style="font-size:0.65rem; color:#f87171;">🚫</span>' : '';
 
         row.innerHTML = `
           <input type="checkbox" ${isSelected ? 'checked' : ''} onchange="toggleRenderablePiece(${layer.index}, this.checked, event)" style="cursor: pointer; width: 16px; height: 16px; accent-color: var(--primary);">
           <div style="width: 32px; height: 32px; min-width: 32px; background: rgba(0,0,0,0.4); border-radius: 4px; display: flex; align-items: center; justify-content: center; overflow: hidden; border: 1px solid rgba(255,255,255,0.08);">
-            <img src="/api/thumbnail/${currentSessionId}/${layer.index}" alt="" style="max-width: 100%; max-height: 100%; object-fit: contain;">
+            <img src="/api/thumbnail/${st.sessionId}/${layer.index}" alt="" style="max-width: 100%; max-height: 100%; object-fit: contain;">
           </div>
           <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px;">
             <div style="display: flex; align-items: center; gap: 4px;">
               <span style="font-size: 0.78rem; font-weight: 500; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escapeHtml(layer.name)}">${escapeHtml(layer.name)}</span>
               ${psdStatusBadge}
             </div>
-            <span style="font-size: 0.68rem; color: var(--text-muted);">${layer.width} × ${layer.height} px (X:${layer.left}, Y:${layer.top})</span>
+            <span style="font-size: 0.68rem; color: var(--text-muted);">${layer.width} × ${layer.height} px (#${layer.index + 1})</span>
           </div>
-          <span class="badge ${isSelected ? 'badge-blue' : 'badge-gray'}" style="font-size: 0.65rem; padding: 2px 5px;">${targetBadge}</span>
         `;
 
         container.appendChild(row);
       });
-
-      const countBadge = document.getElementById('renderableListCountBadge');
-      if (countBadge) {
-        countBadge.textContent = `${selectedIndices.size} ativas`;
-      }
     }
 
     function selectAllLayers(selectAll) {
+      const st = getActiveState();
+      if (!st.sessionId) return;
       if (selectAll) {
-        layers.forEach(l => {
-          if (l.has_pixels && !l.is_group) selectedIndices.add(l.index);
+        st.layers.forEach(l => {
+          if (l.has_pixels && !l.is_group) st.selected.add(l.index);
         });
       } else {
-        selectedIndices.clear();
+        st.selected.clear();
       }
       applyFilters();
       renderPiecesSidebar();
       updateSelectedCount();
-      if (currentTab === 'html') {
-        loadHtmlPreview();
-      }
+      updateDualMetadataCards();
+      if (currentTab === 'html') loadHtmlPreview();
     }
 
     function invertSelection() {
-      layers.forEach(l => {
+      const st = getActiveState();
+      if (!st.sessionId) return;
+      st.layers.forEach(l => {
         if (!l.has_pixels || l.is_group) return;
-        if (selectedIndices.has(l.index)) {
-          selectedIndices.delete(l.index);
-        } else {
-          selectedIndices.add(l.index);
-        }
+        if (st.selected.has(l.index)) st.selected.delete(l.index);
+        else st.selected.add(l.index);
       });
       applyFilters();
       renderPiecesSidebar();
       updateSelectedCount();
-      if (currentTab === 'html') {
-        loadHtmlPreview();
-      }
+      updateDualMetadataCards();
+      if (currentTab === 'html') loadHtmlPreview();
     }
 
     function setAllRenderable(enableAll) {
@@ -1462,59 +1708,91 @@
     }
 
     function setRenderableOnlyVisible() {
-      selectedIndices.clear();
-      layers.forEach(l => {
+      const st = getActiveState();
+      if (!st.sessionId) return;
+      st.selected.clear();
+      st.layers.forEach(l => {
         if (l.visible && l.has_pixels && !l.is_group) {
-          selectedIndices.add(l.index);
+          st.selected.add(l.index);
         }
       });
       applyFilters();
       renderPiecesSidebar();
       updateSelectedCount();
-      if (currentTab === 'html') {
-        loadHtmlPreview();
-      }
+      updateDualMetadataCards();
+      if (currentTab === 'html') loadHtmlPreview();
     }
 
     function updateSelectedCount() {
-      const count = selectedIndices.size;
-      const countBadge = document.getElementById('selectedCountBadge');
-      if (countBadge) countBadge.textContent = count;
-      const htmlCountBadge = document.getElementById('htmlLayersCountBadge');
-      if (htmlCountBadge) htmlCountBadge.textContent = `${count} peças selecionadas`;
-      const renderableListBadge = document.getElementById('renderableListCountBadge');
-      if (renderableListBadge) renderableListBadge.textContent = `${count} ativas`;
+      const wCount = psdState.web.selected.size;
+      const mCount = psdState.mobile.selected.size;
+      const activeCount = getActiveState().selected.size;
+
+      const elSelBadge = document.getElementById('selectedCountBadge');
+      if (elSelBadge) elSelBadge.textContent = activeCount;
+
+      const elTabW = document.getElementById('deviceTabWebCount');
+      const elTabM = document.getElementById('deviceTabMobileCount');
+      if (elTabW) elTabW.textContent = wCount;
+      if (elTabM) elTabM.textContent = mCount;
+
+      const elSideW = document.getElementById('sidebarWebCount');
+      const elSideM = document.getElementById('sidebarMobileCount');
+      if (elSideW) elSideW.textContent = wCount;
+      if (elSideM) elSideM.textContent = mCount;
+
+      const elListBadge = document.getElementById('renderableListCountBadge');
+      if (elListBadge) elListBadge.textContent = `${activeCount} ativas`;
+
+      const elWebSum = document.getElementById('htmlWebSummaryBadge');
+      const elMobSum = document.getElementById('htmlMobileSummaryBadge');
+      if (elWebSum) {
+        elWebSum.textContent = psdState.web.info
+          ? `🖥️ Web: ${wCount} peças (${psdState.web.info.width}×${psdState.web.info.height})`
+          : '🖥️ Web: não enviado';
+      }
+      if (elMobSum) {
+        elMobSum.textContent = psdState.mobile.info
+          ? `📱 Mobile: ${mCount} peças (${psdState.mobile.info.width}×${psdState.mobile.info.height})`
+          : '📱 Mobile: não enviado';
+      }
     }
 
-    // Exportações
+    // ==========================================
+    // EXPORTAÇÃO DE IMAGENS AVULSAS (PSD ATIVO)
+    // ==========================================
     function downloadSingleLayer(index) {
+      const st = getActiveState();
+      if (!st.sessionId) return;
       const mode = document.getElementById('exportMode').value;
       const format = document.getElementById('exportFormat').value;
       const quality = document.getElementById('exportQuality').value;
 
-      const url = `/api/export/single/${currentSessionId}/${index}?mode=${mode}&format=${format}&quality=${quality}`;
+      const url = `/api/export/single/${st.sessionId}/${index}?mode=${mode}&format=${format}&quality=${quality}`;
       window.open(url, '_blank');
     }
 
     function downloadCompositeImage() {
-      if (!currentSessionId) return;
-      const format = document.getElementById('exportFormat').value;
-      const mode = 'canvas';
-      // Download da imagem completa
-      const url = `/api/preview/${currentSessionId}`;
+      const st = getActiveState();
+      if (!st.sessionId || !st.info) {
+        showToast('Carregue um PSD primeiro.', 'error');
+        return;
+      }
+      const url = `/api/preview/${st.sessionId}`;
       const a = document.createElement('a');
       a.href = url;
-      a.download = `${psdData.filename.replace(/\.[^/.]+$/, "")}_completo.png`;
+      a.download = `${st.info.filename.replace(/\.[^/.]+$/, '')}_completo.png`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
     }
 
     async function exportZipSelected() {
-      if (!currentSessionId) return;
+      const st = getActiveState();
+      if (!st.sessionId) return;
       const includeComposite = document.getElementById('includeCompositeCheck').checked;
 
-      if (selectedIndices.size === 0 && !includeComposite) {
+      if (st.selected.size === 0 && !includeComposite) {
         showToast('Selecione pelo menos uma camada ou marque a opção de incluir o composto!', 'error');
         return;
       }
@@ -1524,22 +1802,18 @@
       btn.disabled = true;
       btn.innerHTML = `<span class="spinner"></span> Gerando ZIP...`;
 
-      showToast('Compactando camadas selecionadas em alta resolução...', 'info');
-
       try {
-        const payload = {
-          session_id: currentSessionId,
-          selected_indices: Array.from(selectedIndices),
-          include_composite: includeComposite,
-          mode: document.getElementById('exportMode').value,
-          format: document.getElementById('exportFormat').value,
-          quality: parseInt(document.getElementById('exportQuality').value) || 90
-        };
-
         const resp = await fetch('/api/export/zip', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
+          body: JSON.stringify({
+            session_id: st.sessionId,
+            selected_indices: Array.from(st.selected),
+            include_composite: includeComposite,
+            mode: document.getElementById('exportMode').value,
+            format: document.getElementById('exportFormat').value,
+            quality: parseInt(document.getElementById('exportQuality').value) || 90
+          })
         });
 
         if (!resp.ok) {
@@ -1551,7 +1825,7 @@
         const downloadUrl = window.URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = downloadUrl;
-        a.download = `${psdData.filename.replace(/\.[^/.]+$/, "")}_camadas.zip`;
+        a.download = `${st.info.filename.replace(/\.[^/.]+$/, '')}_camadas.zip`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -1567,9 +1841,9 @@
       }
     }
 
-    // Modal para salvar em pasta local
     function openFolderExportModal() {
-      if (selectedIndices.size === 0 && !document.getElementById('includeCompositeCheck').checked) {
+      const st = getActiveState();
+      if (!st.sessionId || (st.selected.size === 0 && !document.getElementById('includeCompositeCheck').checked)) {
         showToast('Selecione pelo menos uma camada para salvar!', 'error');
         return;
       }
@@ -1581,6 +1855,7 @@
     }
 
     async function confirmFolderExport() {
+      const st = getActiveState();
       const folderPath = document.getElementById('localFolderPath').value.trim();
       if (!folderPath) {
         showToast('Por favor, digite o caminho da pasta!', 'error');
@@ -1593,26 +1868,22 @@
       btn.innerHTML = `<span class="spinner"></span> Salvando...`;
 
       try {
-        const payload = {
-          session_id: currentSessionId,
-          output_dir: folderPath,
-          selected_indices: Array.from(selectedIndices),
-          include_composite: document.getElementById('includeCompositeCheck').checked,
-          mode: document.getElementById('exportMode').value,
-          format: document.getElementById('exportFormat').value,
-          quality: parseInt(document.getElementById('exportQuality').value) || 90
-        };
-
         const resp = await fetch('/api/export/folder', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
+          body: JSON.stringify({
+            session_id: st.sessionId,
+            output_dir: folderPath,
+            selected_indices: Array.from(st.selected),
+            include_composite: document.getElementById('includeCompositeCheck').checked,
+            mode: document.getElementById('exportMode').value,
+            format: document.getElementById('exportFormat').value,
+            quality: parseInt(document.getElementById('exportQuality').value) || 90
+          })
         });
 
         const data = await resp.json();
-        if (!resp.ok) {
-          throw new Error(data.error || 'Erro ao salvar na pasta');
-        }
+        if (!resp.ok) throw new Error(data.error || 'Erro ao salvar na pasta');
 
         closeFolderExportModal();
         showToast(`Sucesso! ${data.saved_count} arquivos salvos em: ${data.output_dir}`, 'success');
@@ -1626,27 +1897,54 @@
     }
 
     // ==========================================
-    // FUNÇÕES DE PREVIEW E EXPORTAÇÃO HTML
+    // PREVIEW E EXPORTAÇÃO HTML COMBINADO (WEB + MOBILE)
     // ==========================================
+    function getCombinedHtmlPayload() {
+      const slugVal = (document.getElementById('htmlSlugInput')?.value || '').trim();
+      const baseUrlVal = (document.getElementById('htmlBaseUrlInput')?.value || '').trim();
+      const fitMode = document.getElementById('htmlFitMode')?.value === 'true';
 
-    let htmlCodeCache = { html: '', css: '' };
-    let currentCodeTab = 'html';
+      return {
+        web_session_id: psdState.web.sessionId,
+        web_selected_indices: Array.from(psdState.web.selected),
+        mobile_session_id: psdState.mobile.sessionId,
+        mobile_selected_indices: Array.from(psdState.mobile.selected),
+        component_slug: slugVal,
+        image_prefix: slugVal,
+        images_base_url: baseUrlVal,
+        fit_to_selection: fitMode
+      };
+    }
 
-    function updateLayerConfig(index, key, value) {
-      if (!layerConfigs[index]) {
-        layerConfigs[index] = { target: 'all', mobile_behavior: 'auto', mobile_align: 'center' };
-      }
-      layerConfigs[index][key] = value;
-      if (key === 'target') {
-        renderPiecesSidebar();
-      }
-      // Atualiza o preview se a aba HTML estiver aberta
-      if (currentTab === 'html') {
-        loadHtmlPreview();
+    function hasAnySelectedForHtml() {
+      const hasW = psdState.web.sessionId && psdState.web.selected.size > 0;
+      const hasM = psdState.mobile.sessionId && psdState.mobile.selected.size > 0;
+      return Boolean(hasW || hasM);
+    }
+
+    function applySimulatedViewportToFrame() {
+      const frame = document.getElementById('htmlPreviewFrame');
+      try {
+        const doc = frame?.contentDocument;
+        if (!doc) return;
+        const webBlock = doc.querySelector('[class*="__block--web"]');
+        const mobBlock = doc.querySelector('[class*="__block--mobile"]');
+        if (webBlock && mobBlock) {
+          if (currentSimulatedWidth === '100%') {
+            webBlock.style.display = 'flex';
+            mobBlock.style.display = 'none';
+          } else {
+            webBlock.style.display = 'none';
+            mobBlock.style.display = 'flex';
+          }
+        }
+      } catch (e) {
+        // Ignora se iframe ainda não terminou de carregar
       }
     }
 
     function setSimulatedViewport(width, btn) {
+      currentSimulatedWidth = width;
       document.querySelectorAll('.device-sim-btn').forEach(b => {
         b.className = 'btn btn-sm btn-secondary device-sim-btn';
       });
@@ -1657,80 +1955,69 @@
       wrapper.style.maxWidth = width;
       wrapper.style.margin = '0 auto';
 
-      const frame = document.getElementById('htmlPreviewFrame');
-      if (frame && frame.contentWindow && typeof frame.contentWindow.setDeviceView === 'function') {
-        if (width === '375px' || width === '414px') {
-          frame.contentWindow.setDeviceView('mobile');
-        } else if (width === '100%') {
-          frame.contentWindow.setDeviceView('desktop');
-        } else {
-          frame.contentWindow.setDeviceView('auto');
-        }
-      }
+      applySimulatedViewportToFrame();
     }
 
     async function loadHtmlPreview() {
-      if (!currentSessionId) return;
+      if (!hasAnyPsdLoaded()) return;
 
-      const fitMode = document.getElementById('htmlFitMode')?.value === 'true';
-      const mobileMode = document.getElementById('htmlMobileMode')?.value || 'proportional';
+      const payload = getCombinedHtmlPayload();
       const frame = document.getElementById('htmlPreviewFrame');
       const openBtn = document.getElementById('btnOpenHtmlTab');
 
-      const selectedArray = Array.from(selectedIndices);
-      document.getElementById('htmlLayersCountBadge').textContent = `${selectedArray.length} peças selecionadas`;
+      const qs = new URLSearchParams();
+      if (payload.web_session_id) {
+        qs.set('web_sid', payload.web_session_id);
+        qs.set('web_selected', payload.web_selected_indices.join(','));
+      }
+      if (payload.mobile_session_id) {
+        qs.set('mobile_sid', payload.mobile_session_id);
+        qs.set('mobile_selected', payload.mobile_selected_indices.join(','));
+      }
+      if (payload.component_slug) qs.set('slug', payload.component_slug);
+      if (payload.image_prefix) qs.set('prefix', payload.image_prefix);
+      qs.set('fit', String(payload.fit_to_selection));
+      qs.set('t', String(Date.now()));
 
-      // Define URL para abrir em nova aba trazendo apenas as selecionadas no tamanho certo
-      const previewUrl = `/api/html/preview/${currentSessionId}?selected=${selectedArray.join(',')}&fit=${fitMode}&mobile_mode=${mobileMode}&t=${Date.now()}`;
+      const previewUrl = `/api/html/preview?${qs.toString()}`;
       openBtn.href = previewUrl;
 
-      // Recarrega o iframe via POST para enviar a lista exata de camadas selecionadas e regras responsivas
       try {
-        const resp = await fetch(`/api/html/preview/${currentSessionId}`, {
+        const resp = await fetch('/api/html/preview', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            selected_indices: selectedArray,
-            fit_to_selection: fitMode,
-            mobile_mode: mobileMode,
-            layer_configs: layerConfigs
-          })
+          body: JSON.stringify(payload)
         });
         const html = await resp.text();
+        frame.onload = applySimulatedViewportToFrame;
         frame.srcdoc = html;
       } catch (err) {
         console.error('Erro ao carregar preview HTML:', err);
+        frame.onload = applySimulatedViewportToFrame;
         frame.src = previewUrl;
       }
     }
 
     function refreshHtmlPreview() {
-      showToast('Atualizando render HTML com camadas e regras responsivas...', 'info');
+      showToast('Atualizando preview HTML Web & Mobile...', 'info');
       loadHtmlPreview();
     }
 
     async function exportHtmlZip() {
-      if (!currentSessionId) return;
-      if (selectedIndices.size === 0) {
-        showToast('Selecione pelo menos uma camada para gerar o HTML!', 'error');
+      if (!hasAnyPsdLoaded()) return;
+      if (!hasAnySelectedForHtml()) {
+        showToast('Selecione pelo menos uma camada (Web ou Mobile) para gerar o HTML!', 'error');
         return;
       }
 
-      const fitMode = document.getElementById('htmlFitMode')?.value === 'true';
-      const mobileMode = document.getElementById('htmlMobileMode')?.value || 'proportional';
-      showToast('Gerando pacote HTML renderizável (.ZIP)...', 'info');
+      const payload = getCombinedHtmlPayload();
+      showToast('Gerando pacote HTML Web & Mobile (.ZIP)...', 'info');
 
       try {
         const resp = await fetch('/api/html/export/zip', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            session_id: currentSessionId,
-            selected_indices: Array.from(selectedIndices),
-            fit_to_selection: fitMode,
-            mobile_mode: mobileMode,
-            layer_configs: layerConfigs
-          })
+          body: JSON.stringify(payload)
         });
 
         if (!resp.ok) {
@@ -1742,13 +2029,13 @@
         const downloadUrl = window.URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = downloadUrl;
-        a.download = `${psdData.filename.replace(/\.[^/.]+$/, "")}_html_renderizavel.zip`;
+        a.download = `${getPrimaryFilenameBase()}_web_mobile.zip`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         window.URL.revokeObjectURL(downloadUrl);
 
-        showToast('Pacote HTML (.ZIP) baixado com sucesso!', 'success');
+        showToast('Pacote HTML Web & Mobile (.ZIP) baixado com sucesso!', 'success');
       } catch (err) {
         console.error(err);
         showToast(err.message, 'error');
@@ -1756,45 +2043,39 @@
     }
 
     async function exportHtmlSingle() {
-      if (!currentSessionId) return;
-      if (selectedIndices.size === 0) {
-        showToast('Selecione pelo menos uma camada para gerar o HTML!', 'error');
+      if (!hasAnyPsdLoaded()) return;
+      if (!hasAnySelectedForHtml()) {
+        showToast('Selecione pelo menos uma camada (Web ou Mobile) para gerar o HTML!', 'error');
         return;
       }
 
-      const fitMode = document.getElementById('htmlFitMode')?.value === 'true';
-      const mobileMode = document.getElementById('htmlMobileMode')?.value || 'proportional';
-      showToast('Gerando arquivo HTML único (Base64)...', 'info');
+      const payload = getCombinedHtmlPayload();
+      const usingUrl = Boolean(payload.images_base_url);
+      showToast(usingUrl ? 'Gerando arquivo .HTML com URLs configuradas...' : 'Gerando arquivo .HTML único (Base64)...', 'info');
 
       try {
         const resp = await fetch('/api/html/export/single', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            session_id: currentSessionId,
-            selected_indices: Array.from(selectedIndices),
-            fit_to_selection: fitMode,
-            mobile_mode: mobileMode,
-            layer_configs: layerConfigs
-          })
+          body: JSON.stringify(payload)
         });
 
         if (!resp.ok) {
           const errData = await resp.json();
-          throw new Error(errData.error || 'Erro ao exportar HTML único');
+          throw new Error(errData.error || 'Erro ao exportar HTML');
         }
 
         const blob = await resp.blob();
         const downloadUrl = window.URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = downloadUrl;
-        a.download = `${psdData.filename.replace(/\.[^/.]+$/, "")}_reconstrucao.html`;
+        a.download = `${getPrimaryFilenameBase()}_web_mobile.html`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
         window.URL.revokeObjectURL(downloadUrl);
 
-        showToast('Arquivo HTML único baixado com sucesso!', 'success');
+        showToast('Arquivo HTML baixado com sucesso!', 'success');
       } catch (err) {
         console.error(err);
         showToast(err.message, 'error');
@@ -1802,8 +2083,8 @@
     }
 
     function openFolderHtmlExportModal() {
-      if (selectedIndices.size === 0) {
-        showToast('Selecione pelo menos uma camada para salvar o HTML!', 'error');
+      if (!hasAnySelectedForHtml()) {
+        showToast('Selecione pelo menos uma camada (Web ou Mobile) para salvar o HTML!', 'error');
         return;
       }
       document.getElementById('folderHtmlModal').classList.add('open');
@@ -1821,32 +2102,26 @@
       }
 
       const embedBase64 = document.getElementById('checkEmbedBase64Local').checked;
-      const fitMode = document.getElementById('htmlFitMode')?.value === 'true';
-      const mobileMode = document.getElementById('htmlMobileMode')?.value || 'proportional';
       const btn = document.getElementById('btnConfirmFolderHtmlExport');
       const originalText = btn.innerHTML;
       btn.disabled = true;
       btn.innerHTML = `<span class="spinner"></span> Gravando arquivos...`;
 
       try {
+        const payload = {
+          ...getCombinedHtmlPayload(),
+          output_dir: folderPath,
+          embed_base64: embedBase64
+        };
+
         const resp = await fetch('/api/html/export/folder', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            session_id: currentSessionId,
-            output_dir: folderPath,
-            selected_indices: Array.from(selectedIndices),
-            embed_base64: embedBase64,
-            fit_to_selection: fitMode,
-            mobile_mode: mobileMode,
-            layer_configs: layerConfigs
-          })
+          body: JSON.stringify(payload)
         });
 
         const data = await resp.json();
-        if (!resp.ok) {
-          throw new Error(data.error || 'Erro ao salvar HTML na pasta');
-        }
+        if (!resp.ok) throw new Error(data.error || 'Erro ao salvar HTML na pasta');
 
         closeFolderHtmlExportModal();
         showToast(`HTML gravado com sucesso em: ${data.output_dir}`, 'success');
@@ -1860,29 +2135,22 @@
     }
 
     async function openCodeModal() {
-      if (!currentSessionId) return;
-
-      const fitMode = document.getElementById('htmlFitMode')?.value === 'true';
-      const mobileMode = document.getElementById('htmlMobileMode')?.value || 'proportional';
-      showToast('Obtendo código fonte da composição...', 'info');
+      if (!hasAnyPsdLoaded()) return;
+      showToast('Obtendo código HTML Web & Mobile...', 'info');
       try {
-        const resp = await fetch(`/api/html/code/${currentSessionId}`, {
+        const resp = await fetch('/api/html/code', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            selected_indices: Array.from(selectedIndices),
-            fit_to_selection: fitMode,
-            mobile_mode: mobileMode,
-            layer_configs: layerConfigs
-          })
+          body: JSON.stringify(getCombinedHtmlPayload())
         });
 
         const data = await resp.json();
         if (!resp.ok) throw new Error(data.error || 'Erro ao obter código');
 
-        htmlCodeCache = { html: data.html, css: data.css };
+        htmlCodeCache = { html: data.html, css: data.css || '' };
         document.getElementById('codeHtmlArea').value = data.html;
-        document.getElementById('codeCssArea').value = data.css;
+        document.getElementById('codeCssArea').value = data.css || '';
+        document.getElementById('tabCodeCssBtn').style.display = data.css ? 'inline-flex' : 'none';
 
         switchCodeTab('html');
         document.getElementById('codeModal').classList.add('open');
