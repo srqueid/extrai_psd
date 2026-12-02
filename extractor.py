@@ -527,21 +527,21 @@ class PSDExtractor:
             if view_mode == "mobile" and (target == "desktop" or mobile_behavior == "hide"):
                 continue
 
-            layer_img = self.render_layer_image(idx, mode="cropped", format_type="PNG")
+            layer_img = self.render_layer_image(idx, mode="cropped", format_type="WEBP")
             if layer_img is None:
                 continue
 
             img_buffer = io.BytesIO()
-            layer_img.save(img_buffer, format="PNG")
+            layer_img.save(img_buffer, format="WEBP", quality=85, method=4)
             img_bytes = img_buffer.getvalue()
 
             clean_name = info["safe_name"]
-            img_filename = f"{idx+1:03d}_{clean_name}.png"
+            img_filename = f"{idx+1:03d}_{clean_name}.webp"
             images_bytes[img_filename] = img_bytes
 
             if embed_base64:
                 b64_data = base64.b64encode(img_bytes).decode("utf-8")
-                img_src = f"data:image/png;base64,{b64_data}"
+                img_src = f"data:image/webp;base64,{b64_data}"
             else:
                 img_src = f"{images_dir_rel}/{img_filename}"
 
@@ -910,11 +910,13 @@ def generate_combined_web_mobile_html(
     component_slug: Optional[str] = None,
     image_prefix: Optional[str] = None,
     fit_to_selection: bool = False,
-    title: Optional[str] = None
+    title: Optional[str] = None,
+    webp_quality: int = 85
 ) -> Tuple[str, Dict[str, bytes]]:
     """
     Gera o HTML completo combinando o PSD Web (Desktop) e o PSD Mobile (Celular)
-    em um único componente responsivo com escopo isolado e fundo transparente:
+    em um único componente responsivo com escopo isolado e fundo transparente,
+    convertendo todas as imagens para WebP:
       - Telas > 768px: exibe o artboard do PSD Web e oculta o Mobile.
       - Telas <= 768px: oculta o Web e exibe o artboard do PSD Mobile.
     Retorna (html_completo, dict_imagens_bytes).
@@ -944,6 +946,7 @@ def generate_combined_web_mobile_html(
     img_prefix = sanitize_web_filename(raw_img_prefix, fallback="psd", max_len=40).replace("-", "_")
 
     base_url = (images_base_url or "images").strip().rstrip("/")
+    quality = max(1, min(100, int(webp_quality)))
     images_bytes: Dict[str, bytes] = {}
 
     # === 1. Processa camadas WEB ===
@@ -961,21 +964,21 @@ def generate_combined_web_mobile_html(
 
             for idx in web_valid:
                 info = web_layers_map[idx]
-                layer_img = web_extractor.render_layer_image(idx, mode="cropped", format_type="PNG")
+                layer_img = web_extractor.render_layer_image(idx, mode="cropped", format_type="WEBP")
                 if layer_img is None:
                     continue
 
                 buf = io.BytesIO()
-                layer_img.save(buf, format="PNG")
+                layer_img.save(buf, format="WEBP", quality=quality, method=4)
                 img_bytes = buf.getvalue()
 
                 safe_layer = sanitize_web_filename(info["name"], fallback=f"camada-{idx+1}")
-                img_filename = f"{img_prefix}_{idx+1:03d}_{safe_layer}.png"
+                img_filename = f"{img_prefix}_{idx+1:03d}_{safe_layer}.webp"
                 images_bytes[img_filename] = img_bytes
 
                 if embed_base64:
                     b64 = base64.b64encode(img_bytes).decode("utf-8")
-                    img_src = f"data:image/png;base64,{b64}"
+                    img_src = f"data:image/webp;base64,{b64}"
                 else:
                     img_src = f"{base_url}/{img_filename}"
 
@@ -1021,21 +1024,21 @@ def generate_combined_web_mobile_html(
 
             for seq_z, idx in enumerate(mob_valid, start=1):
                 info = mob_layers_map[idx]
-                layer_img = mobile_extractor.render_layer_image(idx, mode="cropped", format_type="PNG")
+                layer_img = mobile_extractor.render_layer_image(idx, mode="cropped", format_type="WEBP")
                 if layer_img is None:
                     continue
 
                 buf = io.BytesIO()
-                layer_img.save(buf, format="PNG")
+                layer_img.save(buf, format="WEBP", quality=quality, method=4)
                 img_bytes = buf.getvalue()
 
                 safe_layer = sanitize_web_filename(info["name"], fallback=f"camada-{idx+1}")
-                img_filename = f"{img_prefix}_cel_{idx+1:03d}_{safe_layer}.png"
+                img_filename = f"{img_prefix}_cel_{idx+1:03d}_{safe_layer}.webp"
                 images_bytes[img_filename] = img_bytes
 
                 if embed_base64:
                     b64 = base64.b64encode(img_bytes).decode("utf-8")
-                    img_src = f"data:image/png;base64,{b64}"
+                    img_src = f"data:image/webp;base64,{b64}"
                 else:
                     img_src = f"{base_url}/{img_filename}"
 
@@ -1259,9 +1262,10 @@ def export_combined_html_to_zip(
     component_slug: Optional[str] = None,
     image_prefix: Optional[str] = None,
     fit_to_selection: bool = False,
-    title: Optional[str] = None
+    title: Optional[str] = None,
+    webp_quality: int = 85
 ) -> io.BytesIO:
-    """Gera um ZIP contendo index.html (Web & Mobile) e a pasta images/ com as peças selecionadas dos dois PSDs."""
+    """Gera um ZIP contendo index.html (Web & Mobile) e a pasta images/ com as peças selecionadas em WebP."""
     html_code, images_bytes = generate_combined_web_mobile_html(
         web_extractor=web_extractor,
         web_selected_indices=web_selected_indices,
@@ -1272,7 +1276,8 @@ def export_combined_html_to_zip(
         component_slug=component_slug,
         image_prefix=image_prefix,
         fit_to_selection=fit_to_selection,
-        title=title
+        title=title,
+        webp_quality=webp_quality
     )
 
     zip_buffer = io.BytesIO()
@@ -1296,9 +1301,10 @@ def export_combined_html_to_directory(
     component_slug: Optional[str] = None,
     image_prefix: Optional[str] = None,
     fit_to_selection: bool = False,
-    title: Optional[str] = None
+    title: Optional[str] = None,
+    webp_quality: int = 85
 ) -> List[str]:
-    """Salva index.html (Web & Mobile) e a pasta images/ em uma pasta local."""
+    """Salva index.html (Web & Mobile) e a pasta images/ (em WebP) em uma pasta local."""
     os.makedirs(output_dir, exist_ok=True)
     saved_paths: List[str] = []
 
@@ -1312,7 +1318,8 @@ def export_combined_html_to_directory(
         component_slug=component_slug,
         image_prefix=image_prefix,
         fit_to_selection=fit_to_selection,
-        title=title
+        title=title,
+        webp_quality=webp_quality
     )
 
     html_path = os.path.join(output_dir, "index.html")
